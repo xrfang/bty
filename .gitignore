@@ -2,7 +2,8 @@
 bty
 bty-arm64
 
-assets/frontend/
+assets/frontend/*
+!assets/frontend/placeholder.txt
 version.go
 
 # 日志/配置文件等

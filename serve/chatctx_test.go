@@ -2,6 +2,7 @@ package serve
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -186,6 +187,22 @@ func TestScanSnapshot_WideDirectory(t *testing.T) {
 	}
 	if got := countSubdirs(info); got > 1000 {
 		t.Errorf("节点数 = %d, want ≤ 1000", got)
+	}
+}
+
+func TestLandlockInfo_ProcessUser(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := (chatCtx{}).landlockInfo(sessionPaths{Home: "/project", Sandbox: "/root"})
+	for _, want := range []string{
+		"BTY_PROCESS_USER = " + u.Username,
+		"ssh " + u.Username + "@localhost",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("上下文应包含 %q，实际:\n%s", want, got)
+		}
 	}
 }
 

@@ -38,7 +38,7 @@ dev: ## 运行前端开发服务
 
 clean: ## 清理编译产物
 	rm -f $(BINARY) $(ARM_BINARY)
-	rm -rf assets/frontend
+	find assets/frontend -mindepth 1 ! -name placeholder.txt -exec rm -rf {} + 2>/dev/null || true
 
 help: ## 显示帮助
 	@echo "可用命令:"
@@ -49,6 +49,8 @@ frontend/node_modules/.package-lock.json: frontend/package.json frontend/package
 
 --frontend: frontend/node_modules/.package-lock.json
 	cd frontend && npm run build
+	@mkdir -p assets/frontend
+	@printf '%s\n' '占位文件：确保未构建前端时 go test ./... 也能通过编译。' > assets/frontend/placeholder.txt
 
 --setver:
 	cp internal/verinfo.tpl internal/version.go

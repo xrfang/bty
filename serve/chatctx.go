@@ -3,6 +3,7 @@ package serve
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -94,6 +95,14 @@ func (cc chatCtx) landlockInfo(paths sessionPaths) string {
 	sb.WriteString("\n每次使用沙箱的pwd都是 ")
 	sb.WriteString(paths.Home)
 	sb.WriteString("，在沙箱中执行 cd 仅在当前命令有效。\n")
+	if u, err := user.Current(); err == nil {
+		sb.WriteString("\nBTY_PROCESS_USER = ")
+		sb.WriteString(u.Username)
+		sb.WriteString("（bty 进程运行的操作系统用户）\n")
+		sb.WriteString("当用户打开沙箱锁时，可执行 ssh ")
+		sb.WriteString(u.Username)
+		sb.WriteString("@localhost 运行用户允许的操作。\n")
+	}
 	return sb.String()
 }
 
