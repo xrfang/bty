@@ -31,7 +31,7 @@ import {
   type SkillEntry,
 } from '@/lib/api';
 import { ImportModal } from './import-modal';
-import type { PanelItem } from './panel-common';
+import type { CreatedItem, PanelItem } from './panel-common';
 import { ConfirmModal } from './panel-common';
 import { PrefPanel } from './pref-panel';
 import { SkillPanel } from './skill-panel';
@@ -377,9 +377,24 @@ export function SkillTab() {
     await loadAll();
   };
 
-  const onChanged = (createdName?: string) => {
+  const onChanged = (created?: CreatedItem) => {
+    // 新建保存成功立刻切到已存在态：面板 key 变化重挂载，dirty 归零，
+    // 点面板外可直接关闭；列表刷新仍延迟到关闭时执行
+    if (created) {
+      setSelectedName(created.name);
+      setSelected({
+        type: created.type,
+        name: created.name,
+        description: created.description,
+        body: created.body,
+        files: created.files,
+        usage: 0,
+        rank: 0,
+        scope: created.scope,
+      });
+    }
     if (panelOpen) {
-      pendingRefresh.current = { createdName };
+      pendingRefresh.current = { createdName: created?.name };
       return;
     }
     void doRefresh();

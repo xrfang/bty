@@ -19,12 +19,15 @@ import { DirPickerDialog } from '../chat/dir-picker-dialog';
 import {
   BodyCard,
   ConfirmModal,
+  type CreatedItem,
   DescField,
   Modal,
   NameField,
   PanelHeader,
   type PanelItem,
+  PanelNoticeBar,
   PanelShell,
+  usePanelNotice,
 } from './panel-common';
 
 // 名称即 skill 目录名，只接受 kebab-case
@@ -51,8 +54,8 @@ export function SkillPanel({
   // 已知项目分区路径（来自当前列表），供新建时选择
   scopes?: string[];
   onClose: () => void;
-  // 保存/删除后通知父级刷新；新建保存时回传新建出的名称，父级据此切到已存在态
-  onChanged: (createdName?: string) => void | Promise<void>;
+  // 保存/删除后通知父级刷新；新建保存时回传条目数据，父级据此切到已存在态
+  onChanged: (created?: CreatedItem) => void | Promise<void>;
 }) {
   const isNew = !item;
   const [name, setName] = useState(item?.name ?? '');
@@ -88,6 +91,7 @@ export function SkillPanel({
   const [newScope, setNewScope] = useState('');
   // 描述失焦自动保存进行中：此期间忽略关面板请求，避免竞态误弹「放弃修改」确认框
   const descSavingRef = useRef(false);
+  const { notice, setNotice, clearNotice } = usePanelNotice();
   // 保存位置目录选择对话框：复用聊天的 DirPickerDialog，需要借一个已有 session 的 sid
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
   const [pickerSid, setPickerSid] = useState('');
@@ -160,13 +164,14 @@ export function SkillPanel({
   const persist = async (): Promise<boolean> => {
     const trimmed = name.trim();
     if (!trimmed) {
-      showToast('名称不能为空', 'error');
+      setNotice('error', '名称不能为空');
       return false;
     }
     if (isNew && !KEBAB.test(trimmed)) {
-      showToast('名称需为 kebab-case：小写字母/数字/连字符，如 my-skill', 'error');
+      setNotice('error', '名称需为 kebab-case：小写字母/数字/连字符，如 my-skill');
       return false;
     }
+    clearNotice();
     setSaving(true);
     try {
       await saveSkill(trimmed, { description, body }, scope);
@@ -176,13 +181,24 @@ export function SkillPanel({
           await saveSkillFile(trimmed, f.path, f.content, scope);
         }
       }
-      await onChanged(trimmed);
-      showToast('已保存');
       setBaseline({ name: trimmed, description });
       setBodyBaseline(body);
+      setNotice('success', '已保存');
+      await onChanged(
+        isNew
+          ? {
+              type: 'skill',
+              name: trimmed,
+              description,
+              body,
+              files: stagedFiles.map((f) => f.path),
+              scope,
+            }
+          : undefined,
+      );
       return true;
     } catch (e: any) {
-      showToast(e.mesg || '保存失败', 'error');
+      setNotice('error', e.mesg || '保存失败');
       return false;
     } finally {
       setSaving(false);
@@ -218,7 +234,7 @@ export function SkillPanel({
       showToast(`已删除 ${item.name}`);
       onClose();
     } catch (e: any) {
-      showToast(e.mesg || '删除失败', 'error');
+      setNotice('error', e.mesg || '删除失败');
     }
   };
 
@@ -237,9 +253,9 @@ export function SkillPanel({
         setFileEditing(false);
       }
       await onChanged();
-      showToast(`已删除 ${fileDeleteTarget ?? ''}`);
+      setNotice('success', `已删除 ${fileDeleteTarget ?? ''}`);
     } catch (e: any) {
-      showToast(e.mesg || '删除失败', 'error');
+      setNotice('error', e.mesg || '删除失败');
     }
   };
 
@@ -303,7 +319,7 @@ export function SkillPanel({
         prev.map((f) => (f.path === openSection ? { ...f, content: fileContent } : f)),
       );
       setFileEditing(false);
-      showToast('已暂存');
+      setNotice('success', '已暂存');
       return;
     }
     if (!item || fileSaving) return;
@@ -313,9 +329,9 @@ export function SkillPanel({
       setOpenSection(null);
       setFileEditing(false);
       await onChanged();
-      showToast('已保存');
+      setNotice('success', '已保存');
     } catch (e: any) {
-      showToast(e.mesg || '保存失败', 'error');
+      setNotice('error', e.mesg || '保存失败');
     } finally {
       setFileSaving(false);
     }
@@ -427,6 +443,7 @@ export function SkillPanel({
         onDelete={item ? (canEdit ? () => setDeleteOpen(true) : undefined) : requestClose}
         onClose={requestClose}
       />
+      <PanelNoticeBar notice={notice} onDismiss={clearNotice} />
       <div className="flex-1 overflow-y-auto min-h-0 px-10 pt-7 pb-7">
         {/* min-h-full：内容短时卡片可 flex-1 填满到底部，内容长时正常滚动 */}
         <div className="min-h-full flex flex-col">
@@ -440,7 +457,10 @@ export function SkillPanel({
                 <Input
                   id="skill-scope-input"
                   value={newScope}
-                  onChange={(e) => setNewScope(e.target.value)}
+                  onChange={(e) => {
+                    setNewScope(e.target.value);
+                    clearNotice();
+                  }}
                   list="skill-scope-options"
                   placeholder="留空 = 全局分区；或填入项目目录路径"
                   className="text-sm pr-10"
@@ -468,10 +488,21 @@ export function SkillPanel({
               )}
             </div>
           )}
-          <NameField value={name} onChange={setName} autoEdit={isNew} locked={!isNew} />
+          <NameField
+            value={name}
+            onChange={(v) => {
+              setName(v);
+              clearNotice();
+            }}
+            autoEdit={isNew}
+            locked={!isNew}
+          />
           <DescField
             value={description}
-            onChange={setDescription}
+            onChange={(v) => {
+              setDescription(v);
+              clearNotice();
+            }}
             placeholder="一句话描述这个 skill 的用途与触发时机（会用于意图匹配）…"
             onCommit={saveDescription}
             canEdit={canEdit}
@@ -493,7 +524,10 @@ export function SkillPanel({
               onStartEdit={startBodyEdit}
               onCancelEdit={cancelBodyEdit}
               onSave={save}
-              onChange={setBody}
+              onChange={(v) => {
+                setBody(v);
+                clearNotice();
+              }}
               disabled={isNew && !nameValid}
               canEdit={canEdit}
               placeholder={isNew && !nameValid ? '请先设定 skill 名称' : undefined}
@@ -581,7 +615,10 @@ export function SkillPanel({
                     ) : fileEditing || isNew ? (
                       <textarea
                         value={fileContent}
-                        onChange={(e) => setFileContent(e.target.value)}
+                        onChange={(e) => {
+                          setFileContent(e.target.value);
+                          clearNotice();
+                        }}
                         spellCheck={false}
                         className="w-full h-48 p-3 text-sm font-mono leading-relaxed rounded-md border border-[#e4dfd4] bg-transparent resize-none focus:outline-none focus:border-[#3d6b52]"
                       />

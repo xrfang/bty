@@ -1,5 +1,5 @@
 // skill / pref 详情面板共用组件：弹窗容器、顶栏、名称/描述/正文卡、确认弹窗。
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { CloseIcon, PenIcon, TrashIcon } from '@/components/icons';
 import { Markdown } from '@/components/Markdown';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,78 @@ export function Modal({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// 面板内反馈：toast 层级低于滑出面板会被遮挡，故直接在面板顶部提示
+export interface PanelNotice {
+  type: 'success' | 'error';
+  msg: string;
+}
+
+export function usePanelNotice() {
+  const [notice, setNoticeState] = useState<PanelNotice | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const clearNotice = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setNoticeState(null);
+  }, []);
+
+  const setNotice = useCallback((type: PanelNotice['type'], msg: string) => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setNoticeState({ type, msg });
+    if (type === 'success') {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setNoticeState(null);
+      }, 3000);
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  return { notice, setNotice, clearNotice };
+}
+
+export function PanelNoticeBar({
+  notice,
+  onDismiss,
+}: {
+  notice: PanelNotice | null;
+  onDismiss: () => void;
+}) {
+  if (!notice) return null;
+  return (
+    <div
+      role={notice.type === 'error' ? 'alert' : 'status'}
+      className={`flex items-center gap-2 px-6 py-2 text-sm border-b flex-shrink-0 ${
+        notice.type === 'error'
+          ? 'bg-red-50 text-red-800 border-red-300 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+          : 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800'
+      }`}
+    >
+      <span className="flex-1">{notice.msg}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="关闭提示"
+        className="w-6 h-6 flex items-center justify-center rounded hover:bg-black/10 cursor-pointer"
+      >
+        ✕
+      </button>
     </div>
   );
 }
@@ -363,6 +435,16 @@ export function ConfirmModal({
       {children}
     </Modal>
   );
+}
+
+// 新建保存成功后回传父级的条目数据，父级据此立刻切到已存在态
+export interface CreatedItem {
+  type: 'pref' | 'skill';
+  name: string;
+  description: string;
+  body: string;
+  files?: string[];
+  scope?: string;
 }
 
 // 面板入参：已存在条目的详情；新建条目时传 null，由面板自持空草稿。

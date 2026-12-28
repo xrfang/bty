@@ -9,11 +9,14 @@ import { deletePref, savePref } from '@/lib/api';
 import {
   BodyCard,
   ConfirmModal,
+  type CreatedItem,
   DescField,
   NameField,
   PanelHeader,
   type PanelItem,
+  PanelNoticeBar,
   PanelShell,
+  usePanelNotice,
 } from './panel-common';
 
 // 名称即 pref 主键，只接受 kebab-case（后端同样校验）
@@ -30,8 +33,8 @@ export function PrefPanel({
   uid: number;
   shown: boolean;
   onClose: () => void;
-  // 保存/删除后通知父级刷新；新建保存时回传新建出的名称，父级据此切到已存在态
-  onChanged: (createdName?: string) => void | Promise<void>;
+  // 保存/删除后通知父级刷新；新建保存时回传条目数据，父级据此切到已存在态
+  onChanged: (created?: CreatedItem) => void | Promise<void>;
 }) {
   const isNew = !item;
   const [name, setName] = useState(item?.name ?? '');
@@ -48,6 +51,7 @@ export function PrefPanel({
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   // 描述失焦自动保存进行中：此期间忽略关面板请求，避免竞态误弹「放弃修改」确认框
   const descSavingRef = useRef(false);
+  const { notice, setNotice, clearNotice } = usePanelNotice();
   const anyModalOpen = deleteOpen || closeConfirmOpen;
   // 名称合法才解锁正文编辑
   const nameValid = KEBAB.test(name.trim());
@@ -94,28 +98,29 @@ export function PrefPanel({
   const persist = async (): Promise<boolean> => {
     const trimmed = name.trim();
     if (!trimmed) {
-      showToast('名称不能为空', 'error');
+      setNotice('error', '名称不能为空');
       return false;
     }
     if (isNew && !KEBAB.test(trimmed)) {
-      showToast('名称需为 kebab-case：小写字母/数字/连字符，如 my-pref', 'error');
+      setNotice('error', '名称需为 kebab-case：小写字母/数字/连字符，如 my-pref');
       return false;
     }
     // 描述是条目在列表中的标题，后端要求非空（空标题专用于删除墓碑）
     if (!description.trim()) {
-      showToast('请填写一句话描述，保存后显示在列表中', 'error');
+      setNotice('error', '请填写一句话描述，保存后显示在列表中');
       return false;
     }
+    clearNotice();
     setSaving(true);
     try {
       await savePref(trimmed, { description, content: body }, uid);
-      await onChanged(trimmed);
-      showToast('已保存');
       setBaseline({ name: trimmed, description });
       setBodyBaseline(body);
+      setNotice('success', '已保存');
+      await onChanged(isNew ? { type: 'pref', name: trimmed, description, body } : undefined);
       return true;
     } catch (e: any) {
-      showToast(e.mesg || '保存失败', 'error');
+      setNotice('error', e.mesg || '保存失败');
       return false;
     } finally {
       setSaving(false);
@@ -150,7 +155,7 @@ export function PrefPanel({
       showToast(`已删除 ${item.name}`);
       onClose();
     } catch (e: any) {
-      showToast(e.mesg || '删除失败', 'error');
+      setNotice('error', e.mesg || '删除失败');
     }
   };
 
@@ -170,6 +175,7 @@ export function PrefPanel({
         onDelete={item ? () => setDeleteOpen(true) : requestClose}
         onClose={requestClose}
       />
+      <PanelNoticeBar notice={notice} onDismiss={clearNotice} />
       <div className="flex-1 overflow-y-auto min-h-0 px-10 pt-7 pb-7">
         {/* min-h-full：内容短时正文卡可 flex-1 填满到底部，内容长时正常滚动 */}
         <div className="min-h-full flex flex-col">
@@ -178,10 +184,21 @@ export function PrefPanel({
               此条由管理员共享；编辑并保存将创建你的私有副本（优先于共享版本生效）
             </div>
           )}
-          <NameField value={name} onChange={setName} autoEdit={isNew} locked={!isNew} />
+          <NameField
+            value={name}
+            onChange={(v) => {
+              setName(v);
+              clearNotice();
+            }}
+            autoEdit={isNew}
+            locked={!isNew}
+          />
           <DescField
             value={description}
-            onChange={setDescription}
+            onChange={(v) => {
+              setDescription(v);
+              clearNotice();
+            }}
             placeholder="一句话描述这条偏好的用途与生效时机…"
             onCommit={saveDescription}
           />
@@ -200,7 +217,10 @@ export function PrefPanel({
               }}
               onCancelEdit={cancelBodyEdit}
               onSave={save}
-              onChange={setBody}
+              onChange={(v) => {
+                setBody(v);
+                clearNotice();
+              }}
               disabled={isNew && !nameValid}
               placeholder={isNew && !nameValid ? '请先设定偏好名称' : undefined}
               fill={bodyEditing || isNew}
