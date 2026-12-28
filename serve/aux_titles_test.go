@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -78,4 +79,70 @@ func TestGenerateSessionTitleSkipsWhenTitleSet(t *testing.T) {
 		t.Errorf("title 被改动: got %q, want %q", got, wantTitle)
 	}
 	t.Logf("✓ title 非空直接退出，未请求 LLM、未发事件、未改 title")
+}
+
+// TestGenerateSessionTitleFollowsLatestModel 验证后台标题生成每轮重试都重新解析
+// 当前会话最新（用户选择）的模型：首轮用坏模型失败后，用户切到可用模型，
+// 重试应改用新模型，而不是一直钉在坏模型上。
+func TestGenerateSessionTitleFollowsLatestModel(t *testing.T) {
+	uid, _ := setupHistoryTest(t, 18952)
+	const sid = "0190d5d0-1234-7000-8000-000titlefollow1"
+	dbop.Exec(cf.DB(), `INSERT INTO sessions (id, user_id, title) VALUES (?, ?, ?)`, sid, uid, "")
+
+	// 可用模型：写入 DB，供 resolveTitleModel 通过 GetModelByName 解析。
+	var goodCalls atomic.Int32
+	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		goodCalls.Add(1)
+		buf, _ := json.Marshal(map[string]any{
+			"id": "t", "created": time.Now().Unix(), "model": "good-model",
+			"choices": []map[string]any{{
+				"index": 0,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": []map[string]any{{"type": "text", "text": "新标题"}},
+				},
+				"finish_reason": "stop",
+			}},
+		})
+		w.Write(buf)
+	}))
+	defer goodSrv.Close()
+
+	dbop.Exec(cf.DB(), `INSERT INTO vendors (name, base_url, api_key, charge_by) VALUES ('good-vendor', ?, 'k', 'token')`, goodSrv.URL)
+	vrow := dbop.QueryRow(cf.DB(), "SELECT id FROM vendors WHERE name='good-vendor'")
+	dbop.Exec(cf.DB(), `INSERT INTO models (vendor_id, name) VALUES (?, 'good-model')`, vrow.Int("id"))
+
+	// 坏模型：指向一个不应被请求的服务器。
+	var badCalls atomic.Int32
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		badCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer badSrv.Close()
+	badModel := &modelInfo{APIKey: "k", BaseURL: badSrv.URL, Vendor: "bad-vendor", Model: "bad-model"}
+
+	// 用户已切到可用模型（send 帧会调用 SetSessionModel）。
+	SetSessionModel(sid, "good-vendor", "good-model")
+	defer DeleteSessionModel(sid)
+
+	prevInterval := titleRetryInterval
+	titleRetryInterval = time.Millisecond
+	defer func() { titleRetryInterval = prevInterval }()
+
+	prevEmit := onMetaEmit
+	onMetaEmit = func(_ string, m metaEvent) {}
+	defer func() { onMetaEmit = prevEmit }()
+
+	generateSessionTitle(sid, "你好，帮我看看这个问题", badModel)
+
+	if n := badCalls.Load(); n != 0 {
+		t.Errorf("坏模型被请求了 %d 次，应改用会话最新模型", n)
+	}
+	if n := goodCalls.Load(); n == 0 {
+		t.Errorf("可用模型未被请求，标题生成未跟随会话最新模型")
+	}
+	if got := sessionTitle(sid); got != "新标题" {
+		t.Errorf("title=%q, want %q", got, "新标题")
+	}
+	t.Logf("✓ 标题生成改用会话最新模型，坏模型请求 0 次，新标题=%q", sessionTitle(sid))
 }

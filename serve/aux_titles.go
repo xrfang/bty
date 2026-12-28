@@ -49,8 +49,24 @@ func releaseTitle(sid string) {
 	delete(titleInFlight.m, sid)
 }
 
+// resolveTitleModel 返回本轮标题生成应使用的模型：优先当前会话最新（用户选择）的模型，
+// 取不到（无记录 / 查询失败）时回退到调用方传入的 fallback。
+// 这样首轮模型配置错误（URL 错 / 无额度）后，用户切到可用模型再发消息，
+// 后台重试会改用新模型，而不是一直钉在坏模型上。
+func resolveTitleModel(sid string, fallback *modelInfo) *modelInfo {
+	if lm, ok := SessionModel(sid); ok {
+		if uid := sessionOwner(sid); uid != 0 {
+			if m, err := GetModelByName(cf.DB(), uid, lm.Vendor, lm.Name); err == nil && m != nil {
+				return m
+			}
+		}
+	}
+	return fallback
+}
+
 // generateSessionTitle 异步为 session 生成 LLM 标题，失败按间隔重试，最多 titleRetryMax 次。
 // 每轮开头检查 title 是否仍为空：非空说明用户已手工改名，退出。成功写 DB + meta + title-changed。
+// 每轮也重新解析模型（见 resolveTitleModel），跟随用户最新选择的模型。
 func generateSessionTitle(sid string, content string, m *modelInfo) {
 	if !tryAcquireTitle(sid) {
 		return
@@ -63,6 +79,7 @@ func generateSessionTitle(sid string, content string, m *modelInfo) {
 		return
 	}
 
+	fallback := m
 	for attempt := range titleRetryMax {
 		// 失败后隔 titleRetryInterval 再试；首轮不等待
 		if attempt > 0 {
@@ -76,6 +93,10 @@ func generateSessionTitle(sid string, content string, m *modelInfo) {
 		if cur := row.Str("title"); cur != "" {
 			return
 		}
+
+		// 每轮重新解析模型：优先当前会话最新（用户选择）的模型，
+		// 避免首轮模型配置错误后一直钉在坏模型上重试。
+		m := resolveTitleModel(sid, fallback)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		client, err := newVendorClient(m, sid)
