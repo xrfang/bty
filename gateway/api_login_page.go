@@ -15,6 +15,9 @@ import (
 // versionPlaceholder 是前端 HTML 中用于注入版本号的占位符（与 serve/cmd_serve.go 一致）。
 const versionPlaceholder = "{{VERSION}}"
 
+// displayVersionPlaceholder 仅用于页签标题，注入省略 0 段的精简版本。
+const displayVersionPlaceholder = "{{DISPLAY_VERSION}}"
+
 // namePlaceholder 是前端 HTML 中用于注入 gateway 名称的占位符。
 const namePlaceholder = "{{NAME}}"
 
@@ -44,6 +47,7 @@ func registerGatewayPage() {
 			}
 			// 注入版本号占位符（与 serve/cmd_serve.go 同一模式）
 			rendered := bytes.ReplaceAll(data, []byte(versionPlaceholder), []byte(ver))
+			rendered = bytes.ReplaceAll(rendered, []byte(displayVersionPlaceholder), []byte(internal.DisplayVersion()))
 			rendered = bytes.ReplaceAll(rendered, []byte(namePlaceholder), []byte(gwName))
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")

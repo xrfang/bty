@@ -27,6 +27,9 @@ var workDir string
 // 前端可一眼识别并降级清理。
 const versionPlaceholder = "{{VERSION}}"
 
+// displayVersionPlaceholder 仅用于页签标题，注入省略 0 段的精简版本。
+const displayVersionPlaceholder = "{{DISPLAY_VERSION}}"
+
 func Handler(ctx context.Context, cmd *cli.Command) (err error) {
 	defer act.Catch(&err)
 	port := cmd.Int("port")
@@ -103,6 +106,7 @@ func Handler(ctx context.Context, cmd *cli.Command) (err error) {
 			}
 			// 注入版本号占位符：前端 HTML 中写 {{VERSION}} 即可
 			rendered := bytes.ReplaceAll(data, []byte(versionPlaceholder), []byte(ver))
+			rendered = bytes.ReplaceAll(rendered, []byte(displayVersionPlaceholder), []byte(internal.DisplayVersion()))
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Write(rendered)

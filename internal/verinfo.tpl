@@ -29,9 +29,23 @@ const version = "bty-version:{VERSION}\x00"
 // 占位符 {HASH} 由 Makefile --setver 替换为真实值。
 const hash = "bty-hash:{HASH}\x00"
 
-// Version 返回去前缀后的展示用版本（如 "2612.0.1"）。
+// Version 返回去前缀后的完整版本（如 "2612.0.1"）。
 func Version() string {
 	return strings.TrimPrefix(strings.TrimRight(version, "\x00"), versionPrefix)
+}
+
+// DisplayVersion 返回页签展示用版本：裁掉末尾为 0 的段，中间的 0 保留
+// （如 "2612.0.0"→"2612"、"2612.1.0"→"2612.1"、"2612.0.5"→"2612.0.5"）。
+func DisplayVersion() string {
+	v := Version()
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	for len(parts) > 1 && parts[len(parts)-1] == "0" {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, ".")
 }
 
 // Hash 返回去前缀后的短 hash（如 "abcdefg"）。
