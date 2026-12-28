@@ -1,0 +1,346 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@source "./components/**/*.{tsx,ts}";
+@source "./pages/**/*.{tsx,ts}";
+@source "./hooks/**/*.{tsx,ts}";
+@source "./lib/**/*.{tsx,ts}";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-primary: #4caf50;
+  --color-primary-hover: #43a047;
+  --color-primary-100: #c8e6c9;
+  --color-primary-300: #81c784;
+  --color-primary-400: #66bb6a;
+  --color-primary-600: #43a047;
+  --color-primary-700: #388e3c;
+  --color-primary-900: #1b5e20;
+  /* Session type bands (sidebar) */
+  /* Session 分组配色（今天/昨天/本周；30 天内用中性灰）
+     注：light 值同时写在下方 :root，避免 Tailwind v4 对未使用 @theme 变量的 tree-shake */
+  --color-grp-today: #4caf50; /* 分组色条：主题绿（logo 原色） */
+  --color-grp-today-text: #388e3c; /* 分组文字/时间：primary-700，保证可读 */
+  --color-grp-yesterday: #a8640f; /* 琥珀 */
+  --color-grp-week: #2563eb; /* 纯蓝 */
+  --color-session-coding: #3b82f6; /* blue */
+  --color-session-general: var(--color-primary); /* green */
+  --color-session-notify: #ef4444; /* red */
+  /* streaming 活跃标识：右上角玫瑰红呼吸红点 + 扩散环 */
+  --animate-breathe: breathe 1.6s ease-out infinite;
+  @keyframes breathe {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    70% {
+      opacity: 0;
+    }
+    100% {
+      transform: scale(3.8);
+      opacity: 0;
+    }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --color-grp-today: #4caf50;
+    --color-grp-today-text: #388e3c;
+    --color-grp-yesterday: #a8640f;
+    --color-grp-week: #2563eb;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --color-grp-today: #81c784;
+    --color-grp-today-text: #81c784;
+    --color-grp-yesterday: #d99a4e;
+    --color-grp-week: #60a5fa;
+  }
+}
+
+/* 强制 KaTeX 子树使用 content-box，否则 border-box 会破坏 strut/vlist 定位 */
+.katex,
+.katex * {
+  box-sizing: content-box !important;
+  line-height: normal;
+  word-break: normal;
+}
+
+/* ===== Markdown 组件 ===== */
+.markdown {
+  line-height: 1.6;
+}
+.markdown p {
+  margin: 0.5em 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  font-weight: 600;
+  margin: 1em 0 0.5em;
+}
+.markdown h1 {
+  font-size: 1.6em;
+}
+.markdown h2 {
+  font-size: 1.3em;
+}
+.markdown h3 {
+  font-size: 1.15em;
+}
+.markdown h4 {
+  font-size: 1.05em;
+}
+.markdown h5,
+.markdown h6 {
+  font-size: 1em;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+/* Tailwind preflight 全局移除了 list-style，这里按语义恢复 */
+.markdown ul {
+  list-style: disc;
+}
+.markdown ol {
+  list-style: decimal;
+}
+.markdown li {
+  margin: 0.2em 0;
+}
+.markdown blockquote {
+  border-left: 3px solid var(--color-neutral-200, #e5e5e5);
+  padding-left: 1em;
+  color: var(--color-neutral-600, #525252);
+  margin: 0.5em 0;
+}
+.dark .markdown blockquote {
+  border-left-color: var(--color-neutral-700, #27272a);
+  color: var(--color-neutral-400, #9ca3af);
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid var(--color-neutral-200, #e5e5e5);
+  margin: 16px 0;
+}
+.dark .markdown hr {
+  border-top-color: var(--color-neutral-700, #27272a);
+}
+.inline-code {
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--color-neutral-200, #e5e5e5);
+  border-radius: 5px;
+  padding: 1.5px 5px;
+  font-family: "SF Mono", Monaco, "Cascadia Code", monospace;
+  font-size: 0.86em;
+  color: #d97706;
+}
+.dark .inline-code {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--color-neutral-700, #27272a);
+  color: #facc15;
+}
+.code-block {
+  border: 1px solid var(--color-neutral-200, #e5e5e5) !important;
+  border-radius: 8px !important;
+  overflow-x: auto !important;
+  margin: 8px 0 !important;
+  font-size: 13px !important;
+  /* 让 Prism 主题的 pre/code 背景透明，由 wrapper 控制可见色 */
+  background: transparent !important;
+}
+.code-block code[class*="language-"] {
+  background: transparent !important;
+}
+.dark .code-block {
+  border-color: var(--color-neutral-700, #27272a) !important;
+}
+.md-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.md-table th,
+.md-table td {
+  border: 1px solid var(--color-neutral-200, #e5e5e5);
+  text-align: left;
+  padding: 6px 10px;
+}
+.dark .md-table th,
+.dark .md-table td {
+  border-color: var(--color-neutral-700, #27272a);
+}
+.md-table th {
+  background: var(--color-neutral-100, #f5f5f5);
+  font-weight: 600;
+}
+.dark .md-table th {
+  background: var(--color-neutral-800, #1f1f21);
+}
+.markdown .katex {
+  font-size: 1.05em;
+}
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+/* ===== Thinking / reasoning block ===== */
+.reasoning {
+  margin: 4px 0 10px;
+  padding: 6px 0 6px 12px;
+  border-left: 3px solid var(--color-neutral-300, #d4d4d4);
+  color: var(--color-neutral-500, #737373);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+.dark .reasoning {
+  border-left-color: var(--color-neutral-600, #525252);
+  color: var(--color-neutral-400, #9ca3af);
+}
+.reasoning-label {
+  font-size: 0.78em;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  font-variant: small-caps;
+  color: var(--color-neutral-400, #a3a3a3);
+  margin-bottom: 4px;
+}
+.dark .reasoning-label {
+  color: var(--color-neutral-500, #737373);
+}
+.reasoning-body .markdown {
+  color: inherit;
+}
+.reasoning-body .markdown p {
+  margin-bottom: 6px;
+}
+.reasoning-body .markdown p:last-child {
+  margin-bottom: 0;
+}
+
+/* ===== FilePreview 文件预览 =====
+   关键：Prism 主题（oneLight / vscDarkPlus）会把 background 内联到 <pre> 和 <code> 上，
+   仅靠 customStyle.background 只能覆盖 <pre>，内层 <code> 的浅色背景仍会画出来——
+   这就是"预览背景固定为浅色"的根因。
+   这里用 !important 强制把两层背景都打透明，让 wrapper 自身的 bg-* 透过来。 */
+.fp-source-preview pre[class*="language-"],
+.fp-source-preview code[class*="language-"] {
+  background: transparent !important;
+}
+
+/* ── Spinner bars (assistant 等待首个 chunk 时的跳动音柱) ── */
+.spinner-bar {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: spinner-bar 1s infinite ease-in-out;
+}
+.spinner-bar.b2 {
+  animation-delay: -0.4s;
+}
+.spinner-bar.b3 {
+  animation-delay: -0.2s;
+}
+.spinner-bar.b4 {
+  animation-delay: -0.1s;
+}
+@keyframes spinner-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+/* 隐藏 number input 的上下调节按钮 */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* 温度音量条：白圆钮，填充 ≤1 绿、>1 红（--vol-fill 由组件按值/主题计算） */
+.vol-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+.vol-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--vol-fill, #e5e7eb);
+}
+.vol-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #d4d4d8;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+}
+.vol-range::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--vol-fill, #e5e7eb);
+}
+.vol-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #d4d4d8;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+}
+.dark .vol-range::-webkit-slider-thumb,
+.dark .vol-range::-moz-range-thumb {
+  border-color: #52525b;
+}
+
+/* 侧栏会话卡片上下文占用率：下边缘 2px 渐变细条，子元素铺满渐变、由组件 clip-path 裁出可见段 */
+.ctx-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.06);
+}
+.ctx-bar > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    #5288df 0%,
+    #28914f 30%,
+    #e0b02c 50%,
+    #da5959 80%,
+    #da5959 100%
+  );
+}
+.dark .ctx-bar {
+  background: rgba(255, 255, 255, 0.1);
+}

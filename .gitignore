@@ -1,0 +1,22 @@
+# 编译产物
+bty
+bty-arm64
+
+assets/frontend/
+version.go
+
+# 日志/配置文件等
+*.log
+*.db
+mock/*
+
+# IDE
+.idea/
+.vscode/
+*.swp
+frontend/tsconfig.tsbuildinfo
+frontend/biome-report.json
+
+# Python 字节码缓存
+__pycache__/
+*.py[cod]

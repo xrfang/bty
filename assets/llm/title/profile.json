@@ -1,0 +1,8 @@
+{
+  "name": "自动标题",
+  "description": "为新会话生成标题",
+  "temperature": 0.3,
+  "max_tokens": 1024,
+  "max_rounds": 3,
+  "reasoning": "none"
+}

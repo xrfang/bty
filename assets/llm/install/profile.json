@@ -1,0 +1,8 @@
+{
+  "name": "安装命令",
+  "description": "按系统指纹与勾选条目生成一条系统包安装命令",
+  "temperature": 0.2,
+  "max_tokens": 1024,
+  "max_rounds": 1,
+  "reasoning": "none"
+}
