@@ -11,7 +11,7 @@
   只 `go build` 不重新 build 前端，embed 的是旧 bundle。
 - 判断"当前源码对应的产物"只看 `assets/frontend/`。
   （`frontend/dist/` 是 gitignored 的本地残留，勿参考，产物只看 `assets/frontend/`。）
-- 服务默认端口 2869（见 main.go）。
+- 服务默认端口 28900（见 internal/config.go）。
 
 ## gwtest.sh：gateway 本地测试启动脚本
 

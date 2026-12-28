@@ -205,11 +205,11 @@ export default defineConfig({
       // （当前已支持），但 http-proxy 在 WS upgrade 路径上不会自动写
       // X-Forwarded-Host，且 vite 默认未开 xfwd，WS 仍会校验失败。
       '/api': {
-        target: 'http://localhost:2869',
+        target: 'http://localhost:28900',
         changeOrigin: false,
       },
       '/ws': {
-        target: 'ws://localhost:2869',
+        target: 'ws://localhost:28900',
         ws: true,
         changeOrigin: false,
       },

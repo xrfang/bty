@@ -279,7 +279,7 @@ func renderUnit(mode, domain string, port int, login, workDir, gwName, unitPath,
 		act.Ensure(fs.ReadFile(assetsFS, unitGatewayTpl)).Scan(&tmpl)
 	}
 	var portArgs, httpsArgs, wdirArgs string
-	if port > 0 {
+	if port > 0 && port != internal.DefaultPort {
 		portArgs = " --port " + strconv.Itoa(port)
 	}
 	if domain != "" {

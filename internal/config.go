@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultPort 是 bty 服务的默认监听端口
-const DefaultPort = 2869
+const DefaultPort = 28900
 
 // DefaultGatewayWorkdir 是 gateway 的默认工作目录，
 // 与 serve（agent）的 ~/.local/share/botany 严格隔离，禁止共用。
