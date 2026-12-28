@@ -76,9 +76,7 @@ func newLoadSkillTool(login, workdir, sid string) *tool.Tool {
 				}
 				return loadJSON(out), nil
 			}
-			if q := bumpOnce(sid, "skill", a.Name, it.Usage, func() { bumpSkillUsage(scope, a.Name) }); q {
-				return loadQuotaErr(), nil
-			}
+			bumpOnce(sid, "skill", a.Name, func() { bumpSkillUsage(scope, a.Name) })
 			if err := appendIdxEntry(login, sid, "skill", a.Name); err != nil {
 				chatlog("pref_skill.idx append failed", "sid", sid, "skill", a.Name, "err", err.Error())
 				return loadInternalErr("skill", a.Name), nil

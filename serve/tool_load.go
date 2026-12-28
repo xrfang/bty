@@ -14,9 +14,6 @@ import (
 	"go.xrfang.cn/openai/tool"
 )
 
-// loadQuota usage 计数上限（读侧 bump 时到达上限即报 quota）。
-const loadQuota = 100
-
 // loadSeen 进程级会话去重注册表：键 sid\0kind\0name，不落盘、不主动清理。
 var loadSeen sync.Map
 
@@ -163,9 +160,7 @@ func newLoadPrefTool(login, sid string) *tool.Tool {
 		if it == nil || it.Body == "" {
 			return loadNotFound("pref", a.Name, skillExistsAnywhere(a.Name)), nil
 		}
-		if q := bumpOnce(sid, "pref", a.Name, it.Usage, func() { bumpPrefUsage(owner, a.Name) }); q {
-			return loadQuotaErr(), nil
-		}
+		bumpOnce(sid, "pref", a.Name, func() { bumpPrefUsage(owner, a.Name) })
 		if err := appendIdxEntry(login, sid, "pref", a.Name); err != nil {
 			chatlog("pref_skill.idx append failed", "sid", sid, "pref", a.Name, "err", err.Error())
 			return loadInternalErr("pref", a.Name), nil
@@ -174,18 +169,14 @@ func newLoadPrefTool(login, sid string) *tool.Tool {
 	})
 }
 
-// bumpOnce 会话内去重后执行 usage+1；当前计数已达上限时返回 true（quota）。
+// bumpOnce 会话内去重后执行 usage+1（usage 无上限，仅作排序/统计）。
 // 键为 sid\0kind\0name（同名 pref 与 skill 互不影响去重）。
-func bumpOnce(sid, kind, name string, cur int64, bump func()) bool {
+func bumpOnce(sid, kind, name string, bump func()) {
 	key := sid + "\x00" + kind + "\x00" + name
 	if _, dup := loadSeen.LoadOrStore(key, true); dup {
-		return false
-	}
-	if cur >= loadQuota {
-		return true
+		return
 	}
 	bump()
-	return false
 }
 
 // loadLoadedResp 装载成功响应：正文随工具返回，kind:name 已记入 idx，将在下次切换后进入系统提示词。
@@ -207,11 +198,6 @@ func loadInternalErr(kind, name string) []openai.ContentPart {
 	return loadErr("internal", "系统内部错误：装载记录写入失败，"+kind+" "+name+" 未能装载，请把此故障告知用户（细节见服务端日志）。")
 }
 
-// loadQuotaErr quota 错误响应（读侧保留语义，正常不会触发）。
-func loadQuotaErr() []openai.ContentPart {
-	return loadErr("quota", "usage 计数已达上限")
-}
-
 // loadJSON 响应序列化为单条文本 ContentPart。
 func loadJSON(v any) []openai.ContentPart {
 	buf, err := json.Marshal(v)
@@ -227,7 +213,7 @@ func loadOK(v map[string]any) []openai.ContentPart {
 	return loadJSON(v)
 }
 
-// loadErr 错误响应：not_found / invalid / quota / forbidden / internal。
+// loadErr 错误响应：not_found / invalid / forbidden / internal。
 func loadErr(err, reason string) []openai.ContentPart {
 	return loadJSON(map[string]any{"ok": false, "error": err, "reason": reason})
 }

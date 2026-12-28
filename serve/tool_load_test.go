@@ -262,18 +262,14 @@ func TestRebuildForgeryImmunity(t *testing.T) {
 func TestBumpOnceKindKey(t *testing.T) {
 	var prefN, skillN int
 	const sid = "sess-bumpkind"
-	if q := bumpOnce(sid, "pref", "tone", 0, func() { prefN++ }); q {
-		t.Fatal("pref 首次调用不应判 quota")
-	}
-	if q := bumpOnce(sid, "skill", "tone", 0, func() { skillN++ }); q {
-		t.Fatal("skill 首次调用不应判 quota")
-	}
+	bumpOnce(sid, "pref", "tone", func() { prefN++ })
+	bumpOnce(sid, "skill", "tone", func() { skillN++ })
 	if prefN != 1 || skillN != 1 {
 		t.Fatalf("同名 pref/skill 应各自 bump 一次: pref=%d skill=%d", prefN, skillN)
 	}
 	// 重复调用：不再 bump
-	bumpOnce(sid, "pref", "tone", 1, func() { prefN++ })
-	bumpOnce(sid, "skill", "tone", 1, func() { skillN++ })
+	bumpOnce(sid, "pref", "tone", func() { prefN++ })
+	bumpOnce(sid, "skill", "tone", func() { skillN++ })
 	if prefN != 1 || skillN != 1 {
 		t.Fatalf("同 kind 同 name 重复不应再 bump: pref=%d skill=%d", prefN, skillN)
 	}
