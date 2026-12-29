@@ -73,6 +73,9 @@ export function SkillTab() {
   // 批量删除确认弹窗
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
+  // 打开弹窗时锁定选中项，避免弹窗期间勾选状态变化导致漏删/误删
+  const [batchDeleteTargets, setBatchDeleteTargets] = useState<ViewItem[]>([]);
+  const [batchDeleteError, setBatchDeleteError] = useState('');
   // 移动端搜索框默认收进溢出菜单，点开后在工具栏下方展开一行
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -274,15 +277,28 @@ export function SkillTab() {
     }
   };
 
-  // 批量删除当前 Tab 勾选的条目：逐条调用既有删除接口，任一失败即中断并报错。
-  // 成功后清空选择并刷新列表；被删条目若正开着详情面板，一并关闭。
-  const onDeleteSelected = async () => {
+  // 打开批量删除弹窗：点击时即锁定目标，后续删除不再依赖可能变化的 checked 状态
+  const openBatchDelete = () => {
     const picked = items.filter((e) => e.type === activeType && checked.has(keyOf(e)));
     if (picked.length === 0) {
       showToast('请先勾选要删除的条目');
       return;
     }
+    setBatchDeleteTargets(picked);
+    setBatchDeleteError('');
+    setBatchDeleteOpen(true);
+  };
+
+  // 批量删除当前 Tab 勾选的条目：逐条调用既有删除接口，任一失败即中断并报错。
+  // 成功后清空选择并刷新列表；被删条目若正开着详情面板，一并关闭。
+  const onDeleteSelected = async () => {
+    const picked = batchDeleteTargets;
+    if (picked.length === 0) {
+      setBatchDeleteError('没有选中要删除的条目');
+      return;
+    }
     setBatchDeleting(true);
+    setBatchDeleteError('');
     let ok = 0;
     try {
       for (const e of picked) {
@@ -295,6 +311,7 @@ export function SkillTab() {
       }
       showToast(`已删除 ${ok} 项`);
       setBatchDeleteOpen(false);
+      setBatchDeleteTargets([]);
       clearChecked();
       if (selected && picked.some((e) => e.name === selected.name && e.scope === selected.scope)) {
         setSelectedName(null);
@@ -303,7 +320,10 @@ export function SkillTab() {
       }
       await loadAll();
     } catch (e: any) {
-      showToast(e.mesg || `删除失败（已删 ${ok}/${picked.length}）`, 'error');
+      const msg = e.mesg || `删除失败（已删 ${ok}/${picked.length}）`;
+      // 错误同时显示在弹窗内：toast 层级低于弹窗，仅 toast 会被遮住，表现为“毫无反应”
+      setBatchDeleteError(msg);
+      showToast(msg, 'error');
     } finally {
       setBatchDeleting(false);
     }
@@ -514,12 +534,15 @@ export function SkillTab() {
                   <ChevronDownIcon size={14} />
                 </button>
                 {exportMenuOpen && (
-                  <div className="absolute top-full right-0 mt-1 z-50 w-32 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1">
+                  <div
+                    className="absolute top-full right-0 mt-1 z-50 w-32 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1"
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => {
                         setExportMenuOpen(false);
-                        setBatchDeleteOpen(true);
+                        openBatchDelete();
                       }}
                       className="w-full flex items-center gap-2 px-2 py-1.5 text-base rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-red-600 dark:text-red-400"
                     >
@@ -807,12 +830,15 @@ export function SkillTab() {
                   <ChevronDownIcon size={14} />
                 </button>
                 {exportMenuOpen && (
-                  <div className="absolute bottom-full right-0 mb-1 z-50 w-32 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1">
+                  <div
+                    className="absolute bottom-full right-0 mb-1 z-50 w-32 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg p-1"
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => {
                         setExportMenuOpen(false);
-                        setBatchDeleteOpen(true);
+                        openBatchDelete();
                       }}
                       className="w-full flex items-center gap-2 px-2 py-1.5 text-base rounded text-red-600 dark:text-red-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                     >
@@ -862,15 +888,20 @@ export function SkillTab() {
       )}
       {batchDeleteOpen && (
         <ConfirmModal
-          title={`删除 ${checked.size} 项${typeLabel}`}
+          title={`删除 ${batchDeleteTargets.length} 项${typeLabel}`}
           confirmText="删除"
           destructive
           disabled={batchDeleting}
           onConfirm={onDeleteSelected}
           onClose={() => !batchDeleting && setBatchDeleteOpen(false)}
         >
+          {batchDeleteError && (
+            <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+              {batchDeleteError}
+            </div>
+          )}
           <div className="text-base text-neutral-600 dark:text-neutral-300">
-            将删除 {checked.size} 项{typeLabel}，删除后不可恢复，确定？
+            将删除 {batchDeleteTargets.length} 项{typeLabel}，删除后不可恢复，确定？
           </div>
         </ConfirmModal>
       )}
