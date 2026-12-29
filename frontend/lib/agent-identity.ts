@@ -141,11 +141,11 @@ export function isViaGateway(): boolean {
   return h !== '127.0.0.1' && h !== 'localhost' && h !== '::1';
 }
 
-/** 经 gateway 访问时把页面标题中的 Bot.any 替换为 [agent 名]，多 agent 场景下便于区分页签。
+/** 经 gateway 访问时在页面标题的 Bot.any 前加 [agent 名]，保留品牌并便于区分页签。
  *  本机访问或 agent 未注册（名字为空）时不做任何修改。 */
 export async function applyAgentTitle(): Promise<void> {
   if (typeof document === 'undefined' || !isViaGateway()) return;
   const name = await fetchCurrentAgentName();
   if (!name) return;
-  document.title = document.title.replace(/Bot\.any/g, `[${name}]`);
+  document.title = document.title.replace(/Bot\.any/g, `[${name}] Bot.any`);
 }

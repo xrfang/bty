@@ -124,7 +124,14 @@ export interface ToolCallData {
 }
 
 export type ChatErrorType =
-  'cancel' | 'retry' | 'auth' | 'rate_limit' | 'server' | 'max_calls' | 'truncated' | 'unknown';
+  | 'cancel'
+  | 'retry'
+  | 'auth'
+  | 'rate_limit'
+  | 'server'
+  | 'max_calls'
+  | 'truncated'
+  | 'unknown';
 
 export interface ChatErrorData {
   type?: ChatErrorType;
