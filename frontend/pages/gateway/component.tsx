@@ -34,7 +34,6 @@ function GatewayPage() {
   const [loadError, setLoadError] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [forms, setForms] = useState<Record<string, FormState>>({});
-  const [checking, setChecking] = useState<string | null>(null);
 
   const loadAgents = async () => {
     setLoading(true);
@@ -43,7 +42,7 @@ function GatewayPage() {
       const res = await get<{ agents: AgentInfo[]; logged_in?: boolean }>('/api/agents');
       const list = res.data?.agents ?? [];
       // URL 带 ?agent=名字 表示刚被 agent 数据面弹回（会话无效）：
-      // 本地清除该 agent 的 redirect，使点击"进入"展开登录表单而非再次跳转
+      // 本地清除该 agent 的 redirect，使点击"登录"只展开登录表单
       const bounced = new URLSearchParams(window.location.search).get('agent');
       if (bounced) {
         for (const a of list) if (a.name === bounced) a.redirect = undefined;
@@ -74,28 +73,9 @@ function GatewayPage() {
     setForms((prev) => ({ ...prev, [name]: { ...(prev[name] || emptyForm()), ...patch } }));
   };
 
-  // 点击"进入"：立即展开登录框并显示检测遮罩（单次点击即有响应），后台经
-  // /api/check 预检 agent 侧会话：有效直接跳转；无效或异常则揭掉遮罩留下
-  // 登录框，该 agent 的按钮保持禁用，直到用户转点其他 agent。
-  const handleEnter = async (agent: AgentInfo) => {
-    if (!agent.redirect) {
-      setExpanded((prev) => (prev === agent.name ? null : agent.name));
-      return;
-    }
-    setExpanded(agent.name);
-    setChecking(agent.name);
-    try {
-      const res = await get<{ valid: boolean; redirect?: string }>(
-        `/api/check?agent_name=${encodeURIComponent(agent.name)}`,
-      );
-      if (res.data?.valid && res.data.redirect) {
-        window.location.href = res.data.redirect;
-        return;
-      }
-    } catch {
-      // 预检异常：留在登录框，由用户手动登录
-    }
-    setChecking(null);
+  // 点击"登录"只展开凭据表单，不预检、不自动跳转。
+  const handleEnter = (agent: AgentInfo) => {
+    setExpanded((prev) => (prev === agent.name ? null : agent.name));
   };
   const handleLoginSubmit = async (name: string) => {
     const form = forms[name] || emptyForm();
@@ -202,22 +182,15 @@ function GatewayPage() {
                           </span>
                           <Button
                             size="sm"
-                            disabled={checking === agent.name || isExpanded}
+                            disabled={isExpanded}
                             onClick={() => handleEnter(agent)}
                           >
-                            {checking === agent.name ? '...' : '进入'}
+                            登录
                           </Button>
                         </div>
                       </div>
                       {isExpanded && (
                         <div className="relative px-4 pb-4 border-t border-neutral-100 dark:border-neutral-800">
-                          {checking === agent.name && (
-                            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 dark:bg-neutral-950/70">
-                              <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                                检测会话中…
-                              </span>
-                            </div>
-                          )}
                           <form
                             className="pt-3 space-y-3"
                             onSubmit={(e) => {
@@ -245,13 +218,24 @@ function GatewayPage() {
                                 {form.error}
                               </p>
                             )}
-                            <Button
-                              type="submit"
-                              className="w-full text-base"
-                              disabled={form.loading}
-                            >
-                              {form.loading ? '登录中…' : '登录'}
-                            </Button>
+                            <div className="grid grid-cols-2 gap-2">
+                              <Button
+                                type="submit"
+                                className="w-full text-base"
+                                disabled={form.loading}
+                              >
+                                {form.loading ? '登录中…' : '进入 Agent'}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="w-full text-base"
+                                disabled={form.loading}
+                                onClick={() => handleLoginSubmit(agent.name)}
+                              >
+                                {form.loading ? '登录中…' : '进入聊天室'}
+                              </Button>
+                            </div>
                           </form>
                         </div>
                       )}
