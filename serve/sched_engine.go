@@ -444,7 +444,7 @@ func schedRun(ex schedExec, def schedDef) {
 	schedFinishExec(ex, def, taskID, sid)
 }
 
-// 重复类型取值（schedule.sql 的 CHECK 枚举）。周期类型共用一套排期规则，见 nextPlannedAt。
+// 重复类型取值（scheduled_tasks.sql 的 CHECK 枚举）。周期类型共用一套排期规则，见 nextPlannedAt。
 const (
 	schedRepeatOnce    = "once"
 	schedRepeatHourly  = "hourly"
@@ -545,7 +545,7 @@ func schedFinishExec(ex schedExec, def schedDef, taskID, sid string) {
 // 永远是 09:00），传 now 即从当前时刻重算。相位不锚在「上一次执行完成时刻」——执行耗时
 // 不该把闹钟越拖越晚。
 //
-// 规则语义出自 assets/schema/serve/schedule.sql 的 repeat_every / time_of_day 注释：
+// 规则语义出自 assets/schema/serve/scheduled_tasks.sql 的 repeat_every / time_of_day 注释：
 //   - hourly : repeat_every 为 'N'（1..24），每 N 小时
 //   - daily  : time_of_day 'HH:MM'（本地时区），每天一次
 //   - weekly : repeat_every 为星期 CSV，1=周一 … 7=周日

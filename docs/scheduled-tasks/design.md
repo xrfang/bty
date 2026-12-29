@@ -32,7 +32,7 @@
 - **预生成下一条**模式：每个定义任意时刻最多一条 `pending` 记录（下一次触发）。到期实例认领成功时立即预生成下一条 pending；once 无下一次，自然终止。已执行行保留作历史。
 - 扫描 SQL：`WHERE status='pending' AND planned_at <= now`。
 
-> **落地修正**（以 `assets/schema/serve/schedule.sql` 为准，本节其余为早期讨论稿）：实际列为 `schedule_id`（定义外键）/ `scheduled_at`（计划时刻，UTC）/ `task_id`（本次运行的 bty task）/ `session_id` / `status`（仅 `pending`/`running`/`done` 三态，CHECK 约束）；**没有** `started_at`、`finished_at`、`failed` 状态与错误信息列——一次运行是否结束看成败与结果色一律看 `task_id` 指向的 task，是否卡死看 `sessions.updated`。认领 SQL 只置 `status='running'`（`WHERE id=? AND status='pending'`）。周期排期口径见 §11。
+> **落地修正**（以 `assets/schema/serve/scheduled_tasks.sql` / `schedule_exec.sql` 为准，本节其余为早期讨论稿）：实际列为 `schedule_id`（定义外键）/ `scheduled_at`（计划时刻，UTC）/ `task_id`（本次运行的 bty task）/ `session_id` / `status`（仅 `pending`/`running`/`done` 三态，CHECK 约束）；**没有** `started_at`、`finished_at`、`failed` 状态与错误信息列——一次运行是否结束看成败与结果色一律看 `task_id` 指向的 task，是否卡死看 `sessions.updated`。认领 SQL 只置 `status='running'`（`WHERE id=? AND status='pending'`）。周期排期口径见 §11。
 
 ## 4. task 对象组织（包装的核心）
 
@@ -117,7 +117,7 @@
 - **兜底排期**：每轮扫描除 `schedFireDue` + `schedRecover` 外跑 `schedEnsureNext`，保证每个 `enabled=1` 的定义始终有一条 pending；定义处于 running 且无 pending 时也补一条。pending 若因异常丢失，定义不会永久停摆。
 - **停用 / 启用**：停用入口即清残留 pending（含预创建占位 task）；已认领的在跑执行不受影响，收尾不再排期。启用入口对周期定义**一律重排**（跑过一轮不算「已触发过」，历史执行记录不锁死定义），once 已触发过仍不重建。
 - **失败不影响排期**：失败照常排下一条，不自动暂停定义（调度器不是法官）；失败通知按周期照发。
-- **零 DDL**：`repeat_type` 的 CHECK 枚举与 `repeat_every` / `time_of_day` / `once_at` 语义沿用 `assets/schema/serve/schedule.sql`，本节不新增列、状态值或索引；exec 历史清理沿用现有 GC（task 终态后 `gcSchedArtifacts` 按 task_id 精确删）。
+- **零 DDL**：`repeat_type` 的 CHECK 枚举与 `repeat_every` / `time_of_day` / `once_at` 语义沿用 `assets/schema/serve/scheduled_tasks.sql`，本节不新增列、状态值或索引；exec 历史清理沿用现有 GC（task 终态后 `gcSchedArtifacts` 按 task_id 精确删）。
 - **保存后立即执行（run_immediately）**：一次性标志，不落库；仅 `repeat_type=hourly` 生效，其它规则记一条日志后落普通排期。生效时等价于直接以 `running` 插入一条 `scheduled_at=now` 的执行记录（无 pending→claim 中间态）+ 预创建 task 并回写 `task_id` + 预生成下一条 pending + 立刻起后台执行；允许同定义并发（用户勾选即明确要求）。
 
 ## 开放项
