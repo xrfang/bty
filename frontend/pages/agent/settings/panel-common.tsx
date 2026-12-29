@@ -133,13 +133,15 @@ export function PanelHeader({
   onClose: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 px-6 py-3.5 border-b border-[#e8e4db] bg-white flex-shrink-0">
-      <span className="text-[13px] text-[#9a938a] truncate flex items-center gap-1.5">
+    <div className="flex items-center gap-3 px-6 py-3.5 border-b border-[#e8e4db] dark:border-neutral-800 bg-white dark:bg-neutral-900 flex-shrink-0">
+      <span className="text-[13px] text-[#9a938a] dark:text-neutral-400 truncate flex items-center gap-1.5">
         {icon}
-        <b className="text-[15px] text-[#3d3830] font-normal">{name || '未命名'}</b>
+        <b className="text-[15px] text-[#3d3830] dark:text-neutral-100 font-normal">
+          {name || '未命名'}
+        </b>
       </span>
       {usage !== undefined && (
-        <span className="text-xs text-[#8a8378] bg-[#efece5] rounded-full px-2.5 py-[3px] ml-2 flex-shrink-0">
+        <span className="text-xs text-[#8a8378] dark:text-neutral-400 bg-[#efece5] dark:bg-neutral-800 rounded-full px-2.5 py-[3px] ml-2 flex-shrink-0">
           使用 {usage} 次
         </span>
       )}
@@ -158,7 +160,7 @@ export function PanelHeader({
         type="button"
         aria-label="关闭"
         onClick={onClose}
-        className={`inline-flex ${CONTROL_ICON} items-center justify-center rounded-lg text-[#8a8378] hover:text-[#3d3830] hover:bg-[#efece5]`}
+        className={`inline-flex ${CONTROL_ICON} items-center justify-center rounded-lg text-[#8a8378] dark:text-neutral-400 hover:text-[#3d3830] dark:hover:text-neutral-100 hover:bg-[#efece5] dark:hover:bg-neutral-800`}
       >
         <CloseIcon size={18} />
       </button>
@@ -191,7 +193,7 @@ export function NameField({
   return (
     <div className="flex items-baseline gap-2">
       {locked ? (
-        <span className="text-[30px] font-extrabold text-[#2e2a24] tracking-[0.5px] leading-tight">
+        <span className="text-[30px] font-extrabold text-[#2e2a24] dark:text-neutral-100 tracking-[0.5px] leading-tight">
           {value || '未命名'}
         </span>
       ) : editing ? (
@@ -202,17 +204,17 @@ export function NameField({
           onBlur={() => setEditing(false)}
           placeholder="未命名"
           spellCheck={false}
-          className="field-sizing-content text-[30px] font-extrabold text-[#2e2a24] tracking-[0.5px] bg-transparent outline-none border-b-2 border-dashed border-[#c9c2b4] focus:border-[#c9c2b4] placeholder:text-[#c9c2b4] max-w-full"
+          className="field-sizing-content text-[30px] font-extrabold text-[#2e2a24] dark:text-neutral-100 tracking-[0.5px] bg-transparent outline-none border-b-2 border-dashed border-[#c9c2b4] dark:border-neutral-600 focus:border-[#c9c2b4] dark:focus:border-neutral-600 placeholder:text-[#c9c2b4] dark:placeholder:text-neutral-600 max-w-full"
         />
       ) : (
-        <span className="text-[30px] font-extrabold text-[#2e2a24] tracking-[0.5px] leading-tight">
+        <span className="text-[30px] font-extrabold text-[#2e2a24] dark:text-neutral-100 tracking-[0.5px] leading-tight">
           {value || '未命名'}
         </span>
       )}
       {!locked && (
         <PenIcon
           size={14}
-          className="text-[#b0a99c] flex-shrink-0 cursor-pointer hover:text-[#6f695f]"
+          className="text-[#b0a99c] dark:text-neutral-500 flex-shrink-0 cursor-pointer hover:text-[#6f695f] dark:hover:text-neutral-300"
           onClick={() => setEditing(true)}
         />
       )}
@@ -245,7 +247,7 @@ export function DescField({
     }
   }, [editing]);
   return (
-    <div className="mt-3.5 border-l-[3px] border-[#d8d2c4] focus-within:border-[#3d6b52] pl-3.5 py-1">
+    <div className="mt-3.5 border-l-[3px] border-[#d8d2c4] dark:border-neutral-700 focus-within:border-[#3d6b52] dark:focus-within:border-green-600 pl-3.5 py-1">
       {editing ? (
         <textarea
           ref={ref}
@@ -258,15 +260,15 @@ export function DescField({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           rows={2}
-          className="w-full text-[15px] leading-[1.7] text-[#6f695f] bg-transparent outline-none resize-none placeholder:text-[#b8b1a3]"
+          className="w-full text-[15px] leading-[1.7] text-[#6f695f] dark:text-neutral-300 bg-transparent outline-none resize-none placeholder:text-[#b8b1a3] dark:placeholder:text-neutral-600"
         />
       ) : (
-        <span className="text-[15px] leading-[1.7] text-[#6f695f]">
-          {value || <span className="text-[#b8b1a3]">{placeholder}</span>}
+        <span className="text-[15px] leading-[1.7] text-[#6f695f] dark:text-neutral-300">
+          {value || <span className="text-[#b8b1a3] dark:text-neutral-500">{placeholder}</span>}
           {canEdit && (
             <PenIcon
               size={13}
-              className="inline-block ml-1.5 text-[#b0a99c] cursor-pointer hover:text-[#6f695f]"
+              className="inline-block ml-1.5 text-[#b0a99c] dark:text-neutral-500 cursor-pointer hover:text-[#6f695f] dark:hover:text-neutral-300"
               onClick={() => setEditing(true)}
             />
           )}
@@ -312,18 +314,22 @@ export function BodyCard({
   fill?: boolean;
 }) {
   return (
-    <div className={`border-b border-[#e4dfd4] ${fill ? 'flex-1 flex flex-col min-h-0' : ''}`}>
-      <div className="flex items-center px-4 py-3 hover:bg-[#f7f4ee]">
+    <div
+      className={`border-b border-[#e4dfd4] dark:border-neutral-800 ${fill ? 'flex-1 flex flex-col min-h-0' : ''}`}
+    >
+      <div className="flex items-center px-4 py-3 hover:bg-[#f7f4ee] dark:hover:bg-neutral-800">
         {onToggle ? (
           <button
             type="button"
             onClick={onToggle}
             className="flex-1 flex items-center min-w-0 text-left cursor-pointer"
           >
-            <span className="text-[15px] font-semibold text-[#33302a] truncate">{label}</span>
+            <span className="text-[15px] font-semibold text-[#33302a] dark:text-neutral-100 truncate">
+              {label}
+            </span>
           </button>
         ) : (
-          <span className="flex-1 flex items-center min-w-0 text-[15px] font-semibold text-[#33302a] truncate">
+          <span className="flex-1 flex items-center min-w-0 text-[15px] font-semibold text-[#33302a] dark:text-neutral-100 truncate">
             {label}
           </span>
         )}
@@ -331,7 +337,7 @@ export function BodyCard({
           <button
             type="button"
             onClick={onStartEdit}
-            className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] hover:bg-[#f2efe8]"
+            className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] dark:text-neutral-300 hover:bg-[#f2efe8] dark:hover:bg-neutral-700"
           >
             编辑
           </button>
@@ -341,7 +347,7 @@ export function BodyCard({
             <button
               type="button"
               onClick={onCancelEdit}
-              className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] hover:bg-[#f2efe8]"
+              className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] dark:text-neutral-300 hover:bg-[#f2efe8] dark:hover:bg-neutral-700"
             >
               取消
             </button>
@@ -349,7 +355,7 @@ export function BodyCard({
               type="button"
               onClick={onSave}
               disabled={saving}
-              className="ml-2 flex-shrink-0 border-none rounded-md text-xs px-2.5 py-1 cursor-pointer bg-[#3d6b52] text-white hover:bg-[#325a44] disabled:opacity-60"
+              className="ml-2 flex-shrink-0 border-none rounded-md text-xs px-2.5 py-1 cursor-pointer bg-[#3d6b52] dark:bg-green-700 text-white hover:bg-[#325a44] dark:hover:bg-green-600 disabled:opacity-60"
             >
               {saving ? '保存中…' : '完成'}
             </button>
@@ -360,7 +366,7 @@ export function BodyCard({
             type="button"
             onClick={onToggle}
             aria-label={open ? '收起' : '展开'}
-            className="ml-1 flex-shrink-0 text-xs text-[#a39c8f] cursor-pointer p-1.5 -mr-1"
+            className="ml-1 flex-shrink-0 text-xs text-[#a39c8f] dark:text-neutral-500 cursor-pointer p-1.5 -mr-1"
           >
             <span className={`inline-block transition-transform ${open ? '' : 'rotate-90'}`}>
               ▾
@@ -377,14 +383,14 @@ export function BodyCard({
               spellCheck={false}
               disabled={disabled}
               placeholder={placeholder}
-              className={`w-full text-[14px] font-mono leading-[1.8] text-[#33302a] bg-transparent outline-none border border-[#e4dfd4] rounded-md p-3 focus:border-[#3d6b52] placeholder:text-[#b8b1a3] ${
+              className={`w-full text-[14px] font-mono leading-[1.8] text-[#33302a] dark:text-neutral-100 bg-transparent outline-none border border-[#e4dfd4] dark:border-neutral-800 rounded-md p-3 focus:border-[#3d6b52] dark:focus:border-green-600 placeholder:text-[#b8b1a3] dark:placeholder:text-neutral-600 ${
                 fill ? 'flex-1 min-h-[200px] resize-none' : 'min-h-[300px] resize-y'
               }`}
             />
           ) : body.trim() ? (
             <Markdown content={body} />
           ) : (
-            <div className="text-sm text-[#b8b1a3]">暂无正文</div>
+            <div className="text-sm text-[#b8b1a3] dark:text-neutral-500">暂无正文</div>
           )}
         </div>
       )}
@@ -474,7 +480,7 @@ export function PanelShell({
   return (
     <div className="fixed inset-0 z-[60] bg-black/45" onClick={onRequestClose}>
       <div
-        className={`absolute top-0 right-0 h-full w-full md:w-[min(92vw,880px)] bg-[#fbfaf7] shadow-[-12px_0_40px_rgba(0,0,0,0.35)] flex flex-col transition-transform duration-200 ${
+        className={`absolute top-0 right-0 h-full w-full md:w-[min(92vw,880px)] bg-[#fbfaf7] dark:bg-neutral-900 shadow-[-12px_0_40px_rgba(0,0,0,0.35)] flex flex-col transition-transform duration-200 ${
           shown ? 'translate-x-0' : 'translate-x-full'
         }`}
         onClick={(e) => e.stopPropagation()}

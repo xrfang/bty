@@ -471,7 +471,7 @@ export function SkillPanel({
                   disabled={!pickerSid}
                   title={pickerSid ? '浏览文件系统选择目录' : '暂无可用会话，请手动填写路径'}
                   aria-label="选择目录"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center rounded-md cursor-pointer text-[#6f695f] hover:bg-[#f2efe8] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center rounded-md cursor-pointer text-[#6f695f] dark:text-neutral-300 hover:bg-[#f2efe8] dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FolderIcon size={16} />
                 </button>
@@ -508,7 +508,7 @@ export function SkillPanel({
             canEdit={canEdit}
           />
           <div
-            className={`rounded-[10px] border border-[#e4dfd4] bg-white overflow-hidden flex flex-col ${
+            className={`rounded-[10px] border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden flex flex-col ${
               openSection === 'body' && (bodyEditing || isNew)
                 ? 'flex-1 min-h-0 mt-[26px]'
                 : 'mt-[26px]'
@@ -534,14 +534,17 @@ export function SkillPanel({
               fill={openSection === 'body' && (bodyEditing || isNew)}
             />
             {cards.map((f) => (
-              <div key={f} className="border-b border-[#e4dfd4]">
-                <div className="flex items-center px-4 py-3 hover:bg-[#f7f4ee]">
+              <div key={f} className="border-b border-[#e4dfd4] dark:border-neutral-800">
+                <div className="flex items-center px-4 py-3 hover:bg-[#f7f4ee] dark:hover:bg-neutral-800">
                   <button
                     type="button"
                     onClick={() => toggleFileCard(f)}
                     className="flex-1 flex items-center min-w-0 text-left cursor-pointer"
                   >
-                    <span className="text-[15px] font-semibold text-[#33302a] truncate" title={f}>
+                    <span
+                      className="text-[15px] font-semibold text-[#33302a] dark:text-neutral-100 truncate"
+                      title={f}
+                    >
                       {f}
                     </span>
                   </button>
@@ -553,7 +556,7 @@ export function SkillPanel({
                         setFileBaseline(fileContent);
                         setFileEditing(true);
                       }}
-                      className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] hover:bg-[#f2efe8]"
+                      className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] dark:text-neutral-300 hover:bg-[#f2efe8] dark:hover:bg-neutral-700"
                     >
                       编辑
                     </button>
@@ -562,7 +565,7 @@ export function SkillPanel({
                     <button
                       type="button"
                       onClick={() => requestRemoveFile(f)}
-                      className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#b04a3a] hover:bg-[#f7ecea]"
+                      className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#b04a3a] dark:text-red-400 hover:bg-[#f7ecea] dark:hover:bg-red-950/40"
                     >
                       删除
                     </button>
@@ -572,7 +575,7 @@ export function SkillPanel({
                       <button
                         type="button"
                         onClick={cancelFileEdit}
-                        className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] hover:bg-[#f2efe8]"
+                        className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#6f695f] dark:text-neutral-300 hover:bg-[#f2efe8] dark:hover:bg-neutral-700"
                       >
                         取消
                       </button>
@@ -580,14 +583,14 @@ export function SkillPanel({
                         type="button"
                         onClick={saveFileCard}
                         disabled={fileSaving}
-                        className="ml-2 flex-shrink-0 border-none rounded-md text-xs px-2.5 py-1 cursor-pointer bg-[#3d6b52] text-white hover:bg-[#325a44] disabled:opacity-60"
+                        className="ml-2 flex-shrink-0 border-none rounded-md text-xs px-2.5 py-1 cursor-pointer bg-[#3d6b52] dark:bg-green-700 text-white hover:bg-[#325a44] dark:hover:bg-green-600 disabled:opacity-60"
                       >
                         {fileSaving ? '保存中…' : isNew ? '暂存' : '保存'}
                       </button>
                       <button
                         type="button"
                         onClick={() => requestRemoveFile(f)}
-                        className="ml-2 flex-shrink-0 border border-[#e4dfd4] bg-white rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#b04a3a] hover:bg-[#f7ecea]"
+                        className="ml-2 flex-shrink-0 border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-800 rounded-md text-xs px-2.5 py-1 cursor-pointer text-[#b04a3a] dark:text-red-400 hover:bg-[#f7ecea] dark:hover:bg-red-950/40"
                       >
                         删除
                       </button>
@@ -597,7 +600,7 @@ export function SkillPanel({
                     type="button"
                     onClick={() => toggleFileCard(f)}
                     aria-label={openSection === f ? '收起' : '展开'}
-                    className="ml-1 flex-shrink-0 text-xs text-[#a39c8f] cursor-pointer p-1.5 -mr-1"
+                    className="ml-1 flex-shrink-0 text-xs text-[#a39c8f] dark:text-neutral-500 cursor-pointer p-1.5 -mr-1"
                   >
                     <span
                       className={`inline-block transition-transform ${openSection === f ? '' : 'rotate-90'}`}
@@ -609,9 +612,11 @@ export function SkillPanel({
                 {openSection === f && (
                   <div className="px-4 pb-4">
                     {fileError ? (
-                      <div className="text-sm text-[#b04a3a]">读取失败：{fileError}</div>
+                      <div className="text-sm text-[#b04a3a] dark:text-red-400">
+                        读取失败：{fileError}
+                      </div>
                     ) : fileLoading ? (
-                      <div className="text-sm text-[#a39c8f]">加载中…</div>
+                      <div className="text-sm text-[#a39c8f] dark:text-neutral-500">加载中…</div>
                     ) : fileEditing || isNew ? (
                       <textarea
                         value={fileContent}
@@ -620,14 +625,14 @@ export function SkillPanel({
                           clearNotice();
                         }}
                         spellCheck={false}
-                        className="w-full h-48 p-3 text-sm font-mono leading-relaxed rounded-md border border-[#e4dfd4] bg-transparent resize-none focus:outline-none focus:border-[#3d6b52]"
+                        className="w-full h-48 p-3 text-sm font-mono leading-relaxed rounded-md border border-[#e4dfd4] dark:border-neutral-800 bg-transparent resize-none focus:outline-none focus:border-[#3d6b52] dark:focus:border-green-600"
                       />
                     ) : fileContent.trim() ? (
-                      <pre className="text-[13px] font-mono leading-[1.7] text-[#33302a] whitespace-pre-wrap break-all bg-[#f7f4ee] rounded-md p-3 border border-[#e4dfd4]">
+                      <pre className="text-[13px] font-mono leading-[1.7] text-[#33302a] dark:text-neutral-100 whitespace-pre-wrap break-all bg-[#f7f4ee] dark:bg-neutral-800 rounded-md p-3 border border-[#e4dfd4] dark:border-neutral-800">
                         {fileContent}
                       </pre>
                     ) : (
-                      <div className="text-sm text-[#b8b1a3]">空文件</div>
+                      <div className="text-sm text-[#b8b1a3] dark:text-neutral-500">空文件</div>
                     )}
                   </div>
                 )}
@@ -639,12 +644,16 @@ export function SkillPanel({
                   type="button"
                   onClick={openNewFileDialog}
                   disabled={isNew && !nameValid}
-                  className="w-full flex items-center px-4 py-3 text-left cursor-pointer hover:bg-[#f7f4ee] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                  className="w-full flex items-center px-4 py-3 text-left cursor-pointer hover:bg-[#f7f4ee] dark:hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                 >
-                  <span className="text-[15px] font-semibold text-[#3d6b52]">＋ 增加文件</span>
+                  <span className="text-[15px] font-semibold text-[#3d6b52] dark:text-green-400">
+                    ＋ 增加文件
+                  </span>
                 </button>
                 {isNew && !nameValid && (
-                  <div className="px-4 pb-3 text-sm text-[#b8b1a3]">请先设定 skill 名称</div>
+                  <div className="px-4 pb-3 text-sm text-[#b8b1a3] dark:text-neutral-500">
+                    请先设定 skill 名称
+                  </div>
                 )}
               </div>
             )}
@@ -673,7 +682,9 @@ export function SkillPanel({
           onClose={() => setDeleteOpen(false)}
         >
           <div className="text-base text-neutral-600 dark:text-neutral-300">
-            将删除技能 <span className="text-[#b04a3a] font-semibold">{item.name}</span>，确定？
+            将删除技能{' '}
+            <span className="text-[#b04a3a] dark:text-red-400 font-semibold">{item.name}</span>
+            ，确定？
           </div>
         </ConfirmModal>
       )}
@@ -742,8 +753,10 @@ export function SkillPanel({
             autoFocus
             aria-label="文件名"
           />
-          {newFileError && <div className="mt-2 text-sm text-[#b04a3a]">{newFileError}</div>}
-          <div className="mt-2 text-sm text-[#a39c8f]">
+          {newFileError && (
+            <div className="mt-2 text-sm text-[#b04a3a] dark:text-red-400">{newFileError}</div>
+          )}
+          <div className="mt-2 text-sm text-[#a39c8f] dark:text-neutral-500">
             可用 / 建立子目录；创建后进入编辑态，点击保存才写入磁盘。
           </div>
         </Modal>

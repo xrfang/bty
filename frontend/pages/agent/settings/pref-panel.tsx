@@ -203,7 +203,7 @@ export function PrefPanel({
             onCommit={saveDescription}
           />
           <div
-            className={`mt-[26px] rounded-[10px] border border-[#e4dfd4] bg-white overflow-hidden flex flex-col ${bodyEditing || isNew ? 'flex-1 min-h-0' : ''}`}
+            className={`mt-[26px] rounded-[10px] border border-[#e4dfd4] dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden flex flex-col ${bodyEditing || isNew ? 'flex-1 min-h-0' : ''}`}
           >
             <BodyCard
               label="正文"
@@ -238,7 +238,7 @@ export function PrefPanel({
           onClose={() => setDeleteOpen(false)}
         >
           <div className="text-base text-neutral-600 dark:text-neutral-300">
-            {`将删除偏好 <span className="text-[#b04a3a] font-semibold">${item.name}</span>，确定？`}
+            {`将删除偏好 <span className="text-[#b04a3a] dark:text-red-400 font-semibold">${item.name}</span>，确定？`}
           </div>
         </ConfirmModal>
       )}
