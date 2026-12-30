@@ -17,6 +17,7 @@ interface FormState {
   login: string;
   passwd: string;
   loading: boolean;
+  chatLoading: boolean;
   error: string;
 }
 
@@ -24,8 +25,17 @@ const emptyForm = (): FormState => ({
   login: '',
   passwd: '',
   loading: false,
+  chatLoading: false,
   error: '',
 });
+
+// 聊天室参与者（登录/登记成功后写入 sessionStorage，供聊天室页读取当前用户）。
+const CHAT_PARTICIPANT_KEY = 'bty-chat-participant';
+
+interface ChatParticipant {
+  uuid: string;
+  nickname: string;
+}
 
 function GatewayPage() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -34,6 +44,14 @@ function GatewayPage() {
   const [loadError, setLoadError] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [forms, setForms] = useState<Record<string, FormState>>({});
+  const [nicknameFor, setNicknameFor] = useState<{
+    agentName: string;
+    login: string;
+    passwd: string;
+  } | null>(null);
+  const [nickname, setNickname] = useState('');
+  const [nicknameError, setNicknameError] = useState('');
+  const [nicknameLoading, setNicknameLoading] = useState(false);
 
   const loadAgents = async () => {
     setLoading(true);
@@ -97,6 +115,75 @@ function GatewayPage() {
       }
     } catch (err: any) {
       updateForm(name, { loading: false, error: err?.mesg || '登录失败' });
+    }
+  };
+
+  // 进入聊天室：先校验凭据，已登记则直接进，未登记则弹昵称输入。
+  const enterChatroom = (participant: ChatParticipant, redirect?: string) => {
+    try {
+      sessionStorage.setItem(CHAT_PARTICIPANT_KEY, JSON.stringify(participant));
+    } catch {
+      // sessionStorage 不可用时忽略，聊天室页会回退到默认昵称
+    }
+    window.location.href = redirect || '/chatroom';
+  };
+  const handleChatSubmit = async (name: string) => {
+    const form = forms[name] || emptyForm();
+    if (!form.login || !form.passwd) {
+      updateForm(name, { error: '请输入登录名和密码' });
+      return;
+    }
+    updateForm(name, { chatLoading: true, error: '' });
+    try {
+      const res = await post<{
+        registered: boolean;
+        participant?: ChatParticipant;
+        redirect?: string;
+      }>('/api/chat/login', {
+        login: form.login,
+        passwd: form.passwd,
+        agent_name: name,
+      });
+      updateForm(name, { chatLoading: false });
+      if (res.data?.registered && res.data.participant) {
+        enterChatroom(res.data.participant, res.data.redirect);
+      } else {
+        setNicknameFor({ agentName: name, login: form.login, passwd: form.passwd });
+        setNickname('');
+        setNicknameError('');
+      }
+    } catch (err: any) {
+      updateForm(name, { chatLoading: false, error: err?.mesg || '登录失败' });
+    }
+  };
+  const handleNicknameSubmit = async () => {
+    if (!nicknameFor) return;
+    const nick = nickname.trim();
+    if (!nick) {
+      setNicknameError('请输入昵称');
+      return;
+    }
+    setNicknameLoading(true);
+    setNicknameError('');
+    try {
+      const res = await post<{ participant?: ChatParticipant; redirect?: string }>(
+        '/api/chat/register',
+        {
+          login: nicknameFor.login,
+          passwd: nicknameFor.passwd,
+          agent_name: nicknameFor.agentName,
+          nickname: nick,
+        },
+      );
+      if (res.data?.participant) {
+        enterChatroom(res.data.participant, res.data.redirect);
+      } else {
+        setNicknameError('登记失败');
+        setNicknameLoading(false);
+      }
+    } catch (err: any) {
+      setNicknameError(err?.mesg || '登记失败');
+      setNicknameLoading(false);
     }
   };
 
@@ -225,7 +312,7 @@ function GatewayPage() {
                                 type="submit"
                                 variant="bare"
                                 className={`w-full text-base ${visual.softClass}`}
-                                disabled={form.loading}
+                                disabled={form.loading || form.chatLoading}
                               >
                                 {form.loading ? (
                                   '登录中…'
@@ -240,10 +327,10 @@ function GatewayPage() {
                                 type="button"
                                 variant="bare"
                                 className={`w-full text-base ${visual.softClass}`}
-                                disabled={form.loading}
-                                onClick={() => handleLoginSubmit(agent.name)}
+                                disabled={form.loading || form.chatLoading}
+                                onClick={() => handleChatSubmit(agent.name)}
                               >
-                                {form.loading ? (
+                                {form.chatLoading ? (
                                   '登录中…'
                                 ) : (
                                   <>
@@ -274,6 +361,50 @@ function GatewayPage() {
           系统管理
         </a>
       </p>
+
+      {nicknameFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4">
+            <div>
+              <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                取一个聊天昵称
+              </h3>
+              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                你在 {nicknameFor.agentName} 上还没有聊天昵称，取一个吧。
+              </p>
+            </div>
+            <Input
+              type="text"
+              placeholder="聊天昵称"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleNicknameSubmit();
+                if (e.key === 'Escape') setNicknameFor(null);
+              }}
+              className="w-full text-base"
+              autoComplete="off"
+              autoFocus
+            />
+            {nicknameError && (
+              <p className="text-sm text-red-500 dark:text-red-400 text-center">{nicknameError}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setNicknameFor(null)}
+                disabled={nicknameLoading}
+              >
+                取消
+              </Button>
+              <Button size="sm" onClick={handleNicknameSubmit} disabled={nicknameLoading}>
+                {nicknameLoading ? '登记中…' : '进入聊天室'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

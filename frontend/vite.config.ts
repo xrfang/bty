@@ -15,6 +15,7 @@ function mpaRewrite(): Plugin {
     '/scheduled-tasks': '/agent/scheduled-tasks/index.html',
     '/gw': '/gateway/index.html',
     '/admin': '/gateway/admin/index.html',
+    '/chatroom': '/gateway/chatroom/index.html',
   };
   return {
     name: 'mpa-rewrite',
@@ -43,6 +44,7 @@ const htmlOutputMap: Record<string, string> = {
   'agent/scheduled-tasks/index.html': 'scheduled-tasks/index.html',
   'gateway/index.html': 'gw/index.html',
   'gateway/admin/index.html': 'admin/index.html',
+  'gateway/chatroom/index.html': 'gw/chatroom/index.html',
 };
 
 function htmlOutputFlatten(): Plugin {
@@ -227,6 +229,7 @@ export default defineConfig({
         'scheduled-tasks': resolve(__dirname, 'pages/agent/scheduled-tasks/index.html'),
         gw: resolve(__dirname, 'pages/gateway/index.html'),
         admin: resolve(__dirname, 'pages/gateway/admin/index.html'),
+        chatroom: resolve(__dirname, 'pages/gateway/chatroom/index.html'),
       },
       output: {
         // 把 markdown 渲染重依赖按库拆分，避免单一超大异步 chunk
