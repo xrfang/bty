@@ -38,7 +38,7 @@ dev: ## 运行前端开发服务
 
 clean: ## 清理编译产物
 	rm -f $(BINARY) $(ARM_BINARY)
-	find assets/frontend -mindepth 1 ! -name placeholder.txt -exec rm -rf {} + 2>/dev/null || true
+	git clean -fdX assets/frontend || true
 
 help: ## 显示帮助
 	@echo "可用命令:"
