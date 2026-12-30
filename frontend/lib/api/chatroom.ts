@@ -24,6 +24,7 @@ export interface ChatMember {
   nickname: string;
   login: string | null;
   owner: string | null;
+  auth_agent: string | null;
 }
 
 export interface ChatMessage {

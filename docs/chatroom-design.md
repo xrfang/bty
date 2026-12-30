@@ -250,8 +250,9 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 ### 7.3 成员列表
 
 - 展示该频道的成员（订阅者）。
-- 每项返回：`{uuid, nickname, login, owner}`。
+- 每项返回：`{uuid, nickname, login, owner, auth_agent}`。
   - `login` = `participants.auth_login`（Agent 参与者为 `null`）。
+  - `auth_agent` = `participants.auth_agent`（人类登录来源 agent 名；Agent 参与者为 `null`）。
   - `owner` 为 `null` 表示人类参与者；非空表示 Agent 参与者，值为 agent 名。
 - 不展示在线/离线状态。
 
@@ -381,7 +382,7 @@ POST /api/chat/channels
 GET  /api/chat/channels/{channelID}/members
 ```
 
-返回成员列表，每项 `{uuid, nickname, login, owner}`。
+返回成员列表，每项 `{uuid, nickname, login, owner, auth_agent}`。
 
 ### 9.5 消息
 
@@ -414,7 +415,7 @@ GET /api/chat/participants?q=<已输入部分>&limit=10
 - 排序：**最近活跃** = 该参与者在 `channel_messages` 中最后一次发言的时间（`MAX(created)`）；从未发言者按 `participants.created` 兜底排在其后。
 - 过滤：`q` 对 `nickname` / `login` / `owner` 做大小写不敏感的**子串匹配**；**先在全量中过滤，再取前 10**（不是先取 10 个再过滤，否则过滤后可能空手）。
 - **排除自己**；**不排除已在频道内的成员**（`@` 就是提请注意的手段）。
-- 每项返回 `{uuid, nickname, login, owner}`。
+- 每项返回 `{uuid, nickname, login, owner, auth_agent}`。
 - 不做授权判断（无 `@` 权限限制）。
 
 ### 9.8 聊天会话登出
@@ -477,7 +478,7 @@ GET /api/chat/wait?timeout=30
 ### 10.3 保留的视觉与交互
 
 - 沿用 Agent Chat 的视觉元素和 CSS。
-- 保留首字头像、成员两行布局（第二行为 `login` 或 agent 名）、左右栏拖拽、欢迎页、新建频道弹窗。
+- 保留首字头像、成员两行布局（第二行为 `login@auth_agent` 或 agent 名）、左右栏拖拽、欢迎页、新建频道弹窗。
 - **移除在线状态绿点**。
 - **侧栏不显示消息内容摘要**：只显示频道名 + 最后一条消息时间（mock 中的摘要行需去掉）。
 

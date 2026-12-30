@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BoxArrowRightIcon,
   ChatIcon,
+  DoorOpenIcon,
   Logo,
   PaperPlaneIcon,
   PersonIcon,
   PlusCircleIcon,
   RobotIcon,
+  ThreeDotsIcon,
   UserListIcon,
 } from '@/components/icons';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -13,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { CONTROL_ICON } from '@/components/ui/control';
 import { Input } from '@/components/ui/input';
 import { showToast } from '@/components/ui/toast';
+import { useClickOutside } from '@/hooks/use-click-outside';
 import { getAgentVisual } from '@/lib/agent-identity';
 import {
   type ChatApiError,
@@ -197,6 +201,10 @@ function ChatroomPage() {
 
   const [draft, setDraft] = useState('');
   const [showMembers, setShowMembers] = useState(true);
+  // 左下角用户区「...」菜单（目前只有「退出」一项）。
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  useClickOutside(userMenuRef, () => setUserMenuOpen(false), userMenuOpen);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelMemo, setNewChannelMemo] = useState('');
@@ -490,12 +498,14 @@ function ChatroomPage() {
     try {
       await chatPostMessage(channelId, { uuid, content: text, mentions });
       await loadIncremental(channelId);
+      // 发言会自动订阅（成为成员），刷新成员列表让发送者立即出现。
+      void loadMembers(channelId);
       setOptimistic((prev) => prev.filter((o) => o.uuid !== uuid));
     } catch (err) {
       setOptimistic((prev) => prev.filter((o) => o.uuid !== uuid));
       handleApiError(err);
     }
-  }, [draft, pendingMentions, loadIncremental, handleApiError]);
+  }, [draft, pendingMentions, loadIncremental, loadMembers, handleApiError]);
 
   const openNewChannel = () => {
     setNewChannelName('');
@@ -534,6 +544,13 @@ function ChatroomPage() {
     } catch (err) {
       handleApiError(err);
     }
+  };
+
+  // 退出 = 调 gateway 的 /api/logout（删 device 行 + 清 cookie），回到 gateway 登录页。
+  const logout = async () => {
+    stopAll();
+    await fetch('/api/logout?return=/');
+    window.location.href = '/';
   };
 
   // @ 候选：输入 @ 后按已输入部分过滤，先全量过滤再取前 10（后端保证）。
@@ -770,16 +787,36 @@ function ChatroomPage() {
               </div>
             </div>
           </div>
-          {/* 底部当前用户（沿用 agent chat 用户区样式） */}
-          <div className="px-2 pb-2 relative">
-            <div className="w-full text-left px-3 py-2 rounded-lg text-sm truncate flex items-center gap-3">
+          {/* 底部当前用户 + 「...」菜单（沿用 agent chat 用户区样式） */}
+          <div className="px-2 pb-2 relative" ref={userMenuRef}>
+            <button
+              type="button"
+              onClick={() => setUserMenuOpen((v) => !v)}
+              className="w-full text-left px-3 py-2 rounded-lg text-sm truncate transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800 flex items-center gap-3"
+            >
               <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center flex-shrink-0 text-neutral-700 dark:text-neutral-200">
                 {me?.nickname.charAt(0).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{me?.nickname}</div>
               </div>
-            </div>
+              <ThreeDotsIcon />
+            </button>
+            {userMenuOpen && (
+              <div className="absolute left-2 right-2 bottom-full mb-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg py-1 z-10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    void logout();
+                  }}
+                  className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700 flex items-center gap-2 text-red-600 dark:text-red-400"
+                >
+                  <BoxArrowRightIcon />
+                  <span>退出</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -812,16 +849,6 @@ function ChatroomPage() {
                 </button>
               )}
             </div>
-            {activeChannel && (
-              <button
-                type="button"
-                onClick={() => void leaveChannel()}
-                className="shrink-0 text-xs text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 px-2"
-                title="退出频道（取消订阅）"
-              >
-                退出
-              </button>
-            )}
             {activeChannel && (
               <button
                 type="button"
@@ -915,7 +942,13 @@ function ChatroomPage() {
                           <Avatar name={p.nickname} size={22} />
                           <span className="truncate flex-1">{p.nickname}</span>
                           <span className="text-xs text-neutral-400 truncate">
-                            {p.owner ?? p.login ?? ''}
+                            {p.owner
+                              ? p.owner
+                              : p.login
+                                ? p.auth_agent
+                                  ? `${p.login}@${p.auth_agent}`
+                                  : p.login
+                                : ''}
                           </span>
                         </button>
                       ))}
@@ -1001,12 +1034,27 @@ function ChatroomPage() {
                   成员
                 </span>
                 <span className="ml-1.5 text-xs text-neutral-400">{members.length}</span>
+                <button
+                  type="button"
+                  onClick={() => void leaveChannel()}
+                  aria-label="退出频道"
+                  title="退出频道（取消订阅）"
+                  className={`ml-auto inline-flex ${CONTROL_ICON} items-center justify-center rounded transition-colors text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-neutral-200`}
+                >
+                  <DoorOpenIcon size={18} />
+                </button>
               </div>
               <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
                 {members.map((member) => {
                   const name = member.nickname;
                   const isAgent = !!member.owner;
-                  const identity = isAgent ? (member.owner ?? '') : (member.login ?? '');
+                  const identity = isAgent
+                    ? (member.owner ?? '')
+                    : member.login
+                      ? member.auth_agent
+                        ? `${member.login}@${member.auth_agent}`
+                        : member.login
+                      : '';
                   return (
                     <div
                       key={member.uuid}

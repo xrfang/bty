@@ -24,12 +24,13 @@ type chatChannel struct {
 	LastTime    int64  `json:"last_time"`
 }
 
-// chatMember 是成员/候选参与者视图。login/owner 为 null 表示不适用。
+// chatMember 是成员/候选参与者视图。login/owner/auth_agent 为 null 表示不适用。
 type chatMember struct {
-	UUID     string  `json:"uuid"`
-	Nickname string  `json:"nickname"`
-	Login    *string `json:"login"`
-	Owner    *string `json:"owner"`
+	UUID      string  `json:"uuid"`
+	Nickname  string  `json:"nickname"`
+	Login     *string `json:"login"`
+	Owner     *string `json:"owner"`
+	AuthAgent *string `json:"auth_agent"`
 }
 
 // chatMessage 是消息视图（内嵌发送者展示信息）。
@@ -103,16 +104,16 @@ func chatListChannels() []chatChannel {
 // chatChannelMembers 返回频道成员（订阅者）列表。
 func chatChannelMembers(channelID string) []chatMember {
 	rows := dbop.Query(gwDB(), `
-		SELECT p.uuid, p.nickname, p.auth_login, p.owner
+		SELECT p.uuid, p.nickname, p.auth_login, p.owner, p.auth_agent
 		FROM channel_members m JOIN participants p ON p.uuid=m.participant_uuid
 		WHERE m.channel_id=? ORDER BY m.joined ASC`, channelID)
 	defer rows.Close()
 	out := []chatMember{}
 	for rows.Next() {
 		var uuid, nickname string
-		var login, owner *string
-		act.Assert(rows.Scan(&uuid, &nickname, &login, &owner))
-		out = append(out, chatMember{UUID: uuid, Nickname: nickname, Login: login, Owner: owner})
+		var login, owner, authAgent *string
+		act.Assert(rows.Scan(&uuid, &nickname, &login, &owner, &authAgent))
+		out = append(out, chatMember{UUID: uuid, Nickname: nickname, Login: login, Owner: owner, AuthAgent: authAgent})
 	}
 	act.Assert(rows.Err())
 	return out
@@ -335,7 +336,7 @@ func chatSearchParticipants(q string, limit int, excludeUUID string) []chatMembe
 		limit = 10
 	}
 	rows := dbop.Query(gwDB(), `
-		SELECT p.uuid, p.nickname, p.auth_login, p.owner,
+		SELECT p.uuid, p.nickname, p.auth_login, p.owner, p.auth_agent,
 		       COALESCE((SELECT MAX(created) FROM channel_messages g WHERE g.sender=p.uuid), 0) AS last_msg
 		FROM participants p
 		ORDER BY CASE WHEN last_msg>0 THEN 0 ELSE 1 END, last_msg DESC, p.created DESC`)
@@ -344,9 +345,9 @@ func chatSearchParticipants(q string, limit int, excludeUUID string) []chatMembe
 	out := []chatMember{}
 	for rows.Next() {
 		var uuid, nickname string
-		var login, owner *string
+		var login, owner, authAgent *string
 		var lastMsg int64
-		act.Assert(rows.Scan(&uuid, &nickname, &login, &owner, &lastMsg))
+		act.Assert(rows.Scan(&uuid, &nickname, &login, &owner, &authAgent, &lastMsg))
 		if uuid == excludeUUID {
 			continue
 		}
@@ -362,7 +363,7 @@ func chatSearchParticipants(q string, limit int, excludeUUID string) []chatMembe
 				continue
 			}
 		}
-		out = append(out, chatMember{UUID: uuid, Nickname: nickname, Login: login, Owner: owner})
+		out = append(out, chatMember{UUID: uuid, Nickname: nickname, Login: login, Owner: owner, AuthAgent: authAgent})
 		if len(out) >= limit {
 			break
 		}
