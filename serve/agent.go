@@ -253,9 +253,8 @@ func setupToolbox(paths sessionPaths, acc task.TaskAccum, login, sid string) (to
 	sc := &task.SessionCtx{
 		Workdir:  paths.Home,
 		Implicit: implicit,
-		// 自动换绑会把目标设为可写 home：边界只含可写目录（RW ∪ Home），RO 不得提权
-		AuthorizedDirs: dedupPaths(append(append([]string{}, paths.RW...), paths.Home)),
-		ResolvePath:    filepath.EvalSymlinks,
+		// 隐式 workdir 已有内容时不得自动换绑（换绑会把旧隐式 workdir 降级为只读条目）
+		DirHasContent: dirHasContent,
 		SwitchWorkdir: func(newWorkdir string) error {
 			if err := switchSessionHome(login, sid, newWorkdir, g); err != nil {
 				return err

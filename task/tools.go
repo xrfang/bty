@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -44,13 +43,10 @@ type SessionCtx struct {
 	// tools.AddRWPath(数据目录)，与发起升级时同一口径）。授权不依赖「点升级那一刻」
 	// 的进程内状态：服务重启或每轮 setupToolbox 重建后系统任务仍可读写数据目录。
 	EnsureSystemTaskAuth func() error
-	// AuthorizedDirs 本会话可写目录集合（paths.RW ∪ paths.Home），
-	// 供 alignWorkdir 做自动换绑边界校验：换绑会把目标设为可写 home，
-	// 故只读目录不得进入该集合，避免经任务换绑提权。
-	AuthorizedDirs []string
-	// ResolvePath 可选：把路径解析为物理路径（serve 注入 filepath.EvalSymlinks）。
-	// 注入后 alignWorkdir 同时校验词法与物理路径，解析失败按 fail-closed 拒绝。
-	ResolvePath func(string) (string, error)
+	// DirHasContent 判断目录是否已有内容（serve 注入 dirHasContent）。
+	// 隐式 workdir 已有内容时不得自动换绑：换绑会把旧隐式 workdir 降级为只读条目，
+	// 用户已写入的文件会失去写权限。回调缺失或返回 true 一律拒绝（fail-closed）。
+	DirHasContent func(path string) bool
 }
 
 // Tools 返回 task_* 工具集（task_new / task_plan / task_next_step / task_get / task_update / task_pin / task_list / task_projects / task_doc）。
@@ -61,8 +57,9 @@ func Tools(s *Store, acc TaskAccum, sc *SessionCtx) []*tool.Tool {
 	}
 }
 
-// alignWorkdir task_next_step 前置拦截：会话 workdir 与任务不一致时按隐式/显式
-// 分流——隐式自动永久切换，显式拒绝。返回非空 error 即不推进。
+// alignWorkdir task_get / task_next_step 前置拦截：会话 workdir 与任务不一致时按
+// 隐式/显式分流——显式绑定直接拒绝；隐式 workdir 为空则自动永久切换，已有内容则拒绝。
+// 返回非空 error 即不推进。
 func (s *Store) alignWorkdir(sc *SessionCtx, taskID string) error {
 	if sc == nil {
 		return nil
@@ -86,55 +83,19 @@ func (s *Store) alignWorkdir(sc *SessionCtx, taskID string) error {
 	if sc.SwitchWorkdir == nil {
 		return fmt.Errorf("会话 workdir（%s）与任务 workdir（%s）不一致，且无法自动切换", sc.Workdir, t.Workdir)
 	}
-	// 自动换绑会把目标设为可写 home：目标词法与物理路径都必须落在本会话可写目录集合内，
-	// 未授权或解析失败一律拒绝（集合为空时直接 fail-closed，避免无授权校验的裸切换）。
-	var physTarget string
-	if sc.ResolvePath != nil {
-		p, err := sc.ResolvePath(t.Workdir)
-		if err != nil {
-			return fmt.Errorf("任务 workdir %s 路径解析失败，已拒绝自动切换：%w", t.Workdir, err)
-		}
-		physTarget = filepath.Clean(p)
+	// 隐式 workdir 只在「空目录」时才允许自动换绑：换绑会把旧隐式 workdir 降级为只读
+	// 条目，已有内容会失去写权限，故有内容即拒绝；回调缺失同样 fail-closed。
+	if sc.DirHasContent == nil {
+		return fmt.Errorf("无法判断隐式 workdir（%s）是否为空，已拒绝自动切换到任务 workdir %s", sc.Workdir, t.Workdir)
 	}
-	allowed := false
-	for _, dir := range sc.AuthorizedDirs {
-		if !withinDir(t.Workdir, dir) {
-			continue
-		}
-		if sc.ResolvePath != nil {
-			pd, err := sc.ResolvePath(dir)
-			if err != nil || !withinDir(physTarget, pd) {
-				continue
-			}
-		}
-		allowed = true
-		break
-	}
-	if !allowed {
-		return fmt.Errorf("任务 workdir %s 不在本会话已授权目录内，已拒绝自动切换", t.Workdir)
+	if sc.DirHasContent(sc.Workdir) {
+		return fmt.Errorf("当前会话的隐式 workdir（%s）已有内容，无法自动切换到任务 workdir %s；请先清理该目录，或在抽屉中手动绑定项目目录", sc.Workdir, t.Workdir)
 	}
 	if err := sc.SwitchWorkdir(t.Workdir); err != nil {
 		return fmt.Errorf("自动切换会话 workdir 到 %s 失败：%w", t.Workdir, err)
 	}
 	sc.Workdir = t.Workdir
 	return nil
-}
-
-// withinDir 判定 path 是否等于 dir 或位于 dir 之下（按路径分隔符比较，
-// 避免 "..data" 这类合法子目录被 ".." 前缀误拒）。
-func withinDir(path, dir string) bool {
-	p, d := filepath.Clean(path), filepath.Clean(dir)
-	if !filepath.IsAbs(p) || !filepath.IsAbs(d) {
-		return false
-	}
-	if p == d {
-		return true
-	}
-	sep := string(filepath.Separator)
-	if d == sep {
-		return strings.HasPrefix(p, sep)
-	}
-	return strings.HasPrefix(p, d+sep)
 }
 
 // ensureSystemTaskAuth 进入系统任务（task_get / task_next_step）前重新授权数据目录

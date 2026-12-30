@@ -151,8 +151,10 @@ func execToolboxTool(t *testing.T, toolbox []*tool.Tool, name, args string) map[
 	return nil
 }
 
-// TestSetupToolboxAutoSwitchBoundary 验证自动换绑不会把只读目录或 symlink 逃逸路径提权为可写 home。
-func TestSetupToolboxAutoSwitchBoundary(t *testing.T) {
+// TestSetupToolboxAutoSwitchImplicitContent 验证自动换绑只看隐式 workdir 是否为空：
+// 空目录 → 直接切到任务 workdir（目标无需事先在会话授权目录内）；
+// 已有内容 → 拒绝，home 不变。
+func TestSetupToolboxAutoSwitchImplicitContent(t *testing.T) {
 	tmp := t.TempDir()
 	loadConfig(18919, tmp)
 	register()
@@ -170,21 +172,13 @@ func TestSetupToolboxAutoSwitchBoundary(t *testing.T) {
 
 	// 隐式 workdir 才会走自动换绑分支
 	home := filepath.Join(userDataDir(login), sid, "workdir")
-	roDir := filepath.Join(tmp, "ro")
-	rwDir := filepath.Join(tmp, "rw")
-	outside := filepath.Join(tmp, "outside")
-	for _, p := range []string{home, roDir, rwDir, outside} {
+	projDir := filepath.Join(tmp, "proj")
+	for _, p := range []string{home, projDir} {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	link := filepath.Join(rwDir, "escape")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
 	dbop.Exec(cf.DB(), `INSERT INTO session_paths (session_id,path,writable,is_home) VALUES (?,?,1,1)`, sid, home)
-	dbop.Exec(cf.DB(), `INSERT INTO session_paths (session_id,path,writable,is_home) VALUES (?,?,0,0)`, sid, roDir)
-	dbop.Exec(cf.DB(), `INSERT INTO session_paths (session_id,path,writable,is_home) VALUES (?,?,1,0)`, sid, rwDir)
 
 	paths := loadSessionPaths(cf.DB(), uid, sid)
 	toolbox, err := setupToolbox(paths, taskAccumStub{}, login, sid)
@@ -193,24 +187,33 @@ func TestSetupToolboxAutoSwitchBoundary(t *testing.T) {
 	}
 	t.Cleanup(func() { clearSessionPerms(sid) })
 
-	for _, tc := range []struct {
-		name string
-		path string
-	}{
-		{"只读目录不得提权", roDir},
-		{"symlink 逃逸不得提权", link},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			taskID := execTaskNew(t, tc.path)
-			m := execToolboxTool(t, toolbox, "task_next_step",
-				`{"task_id":"`+taskID+`","prev_status":2,"prev_result":"完成"}`)
-			if m["ok"] == true || !strings.Contains(fmt.Sprint(m["error"]), "不在本会话已授权目录内") {
-				t.Fatalf("应拒绝自动换绑: %v", m)
-			}
-			gotHome := dbop.QueryRow(cf.DB(), `SELECT path FROM session_paths WHERE session_id=? AND is_home=1`, sid).Str("path")
-			if gotHome != home {
-				t.Fatalf("home 不应被换绑: %q", gotHome)
-			}
-		})
+	taskID := execTaskNew(t, projDir)
+	if m := execToolboxTool(t, toolbox, "task_plan",
+		`{"task_id":"`+taskID+`","steps":[{"title":"s1","description":"d1"}]}`); m["ok"] != true {
+		t.Fatalf("task_plan 失败: %v", m)
+	}
+
+	// 隐式 workdir 已有内容：拒绝换绑，home 不变
+	if err := os.WriteFile(filepath.Join(home, "note.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := execToolboxTool(t, toolbox, "task_next_step", `{"task_id":"`+taskID+`"}`)
+	if m["ok"] == true || !strings.Contains(fmt.Sprint(m["error"]), "已有内容") {
+		t.Fatalf("隐式 workdir 有内容应拒绝自动换绑: %v", m)
+	}
+	if got := dbop.QueryRow(cf.DB(), `SELECT path FROM session_paths WHERE session_id=? AND is_home=1`, sid).Str("path"); got != home {
+		t.Fatalf("home 不应被换绑: %q", got)
+	}
+
+	// 清空隐式 workdir 后：直接切到任务 workdir（该目录从未在本会话授权过）
+	if err := os.Remove(filepath.Join(home, "note.md")); err != nil {
+		t.Fatal(err)
+	}
+	m = execToolboxTool(t, toolbox, "task_next_step", `{"task_id":"`+taskID+`"}`)
+	if m["ok"] != true {
+		t.Fatalf("空隐式 workdir 应自动换绑: %v", m)
+	}
+	if got := dbop.QueryRow(cf.DB(), `SELECT path FROM session_paths WHERE session_id=? AND is_home=1`, sid).Str("path"); got != projDir {
+		t.Fatalf("home 应切到任务 workdir %q，实际 %q", projDir, got)
 	}
 }

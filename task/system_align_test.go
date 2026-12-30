@@ -84,7 +84,7 @@ func TestSystemTaskSkipsAlign(t *testing.T) {
 	sc2 := &SessionCtx{
 		Workdir:              sessWD,
 		Implicit:             true,
-		AuthorizedDirs:       []string{taskWD},
+		DirHasContent:        func(string) bool { return false },
 		WorkdirValidator:     func(string) error { return nil },
 		EnsureSystemTaskAuth: func() error { return nil },
 		SwitchWorkdir: func(nw string) error {
