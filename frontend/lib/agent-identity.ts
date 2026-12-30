@@ -11,6 +11,8 @@ import { get } from '@/lib/api';
 const AGENT_PALETTE: {
   text: string;
   bg: string;
+  /** 柔和填充按钮（浅底 + 深字，暗色自动反转）的 Tailwind class。 */
+  soft: string;
   /** 亮色模式下 Logo 小苗颜色。 */
   hex: string;
   /** 暗色模式下 Logo 小苗颜色。 */
@@ -19,60 +21,70 @@ const AGENT_PALETTE: {
   {
     text: 'text-blue-700 dark:text-blue-400',
     bg: 'bg-blue-600 dark:bg-blue-500',
+    soft: 'bg-blue-600/10 text-blue-700 hover:bg-blue-600/20 dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-500/25',
     hex: '#2563eb',
     darkHex: '#60a5fa',
   },
   {
     text: 'text-red-700 dark:text-red-400',
     bg: 'bg-red-600 dark:bg-red-500',
+    soft: 'bg-red-600/10 text-red-700 hover:bg-red-600/20 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/25',
     hex: '#dc2626',
     darkHex: '#f87171',
   },
   {
     text: 'text-emerald-700 dark:text-emerald-400',
     bg: 'bg-emerald-600 dark:bg-emerald-500',
+    soft: 'bg-emerald-600/10 text-emerald-700 hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-400 dark:hover:bg-emerald-500/25',
     hex: '#059669',
     darkHex: '#34d399',
   },
   {
     text: 'text-violet-700 dark:text-violet-400',
     bg: 'bg-violet-600 dark:bg-violet-500',
+    soft: 'bg-violet-600/10 text-violet-700 hover:bg-violet-600/20 dark:bg-violet-500/15 dark:text-violet-400 dark:hover:bg-violet-500/25',
     hex: '#7c3aed',
     darkHex: '#a78bfa',
   },
   {
     text: 'text-orange-700 dark:text-orange-400',
     bg: 'bg-orange-600 dark:bg-orange-500',
+    soft: 'bg-orange-600/10 text-orange-700 hover:bg-orange-600/20 dark:bg-orange-500/15 dark:text-orange-400 dark:hover:bg-orange-500/25',
     hex: '#ea580c',
     darkHex: '#fb923c',
   },
   {
     text: 'text-cyan-700 dark:text-cyan-400',
     bg: 'bg-cyan-600 dark:bg-cyan-500',
+    soft: 'bg-cyan-600/10 text-cyan-700 hover:bg-cyan-600/20 dark:bg-cyan-500/15 dark:text-cyan-400 dark:hover:bg-cyan-500/25',
     hex: '#0891b2',
     darkHex: '#22d3ee',
   },
   {
     text: 'text-pink-700 dark:text-pink-400',
     bg: 'bg-pink-600 dark:bg-pink-500',
+    soft: 'bg-pink-600/10 text-pink-700 hover:bg-pink-600/20 dark:bg-pink-500/15 dark:text-pink-400 dark:hover:bg-pink-500/25',
     hex: '#db2777',
     darkHex: '#f472b6',
   },
   {
     text: 'text-lime-800 dark:text-lime-400',
     bg: 'bg-lime-600 dark:bg-lime-500',
+    soft: 'bg-lime-600/10 text-lime-800 hover:bg-lime-600/20 dark:bg-lime-500/15 dark:text-lime-400 dark:hover:bg-lime-500/25',
     hex: '#65a30d',
     darkHex: '#a3e635',
   },
   {
     text: 'text-indigo-700 dark:text-indigo-400',
     bg: 'bg-indigo-600 dark:bg-indigo-500',
+    soft: 'bg-indigo-600/10 text-indigo-700 hover:bg-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-400 dark:hover:bg-indigo-500/25',
     hex: '#4f46e5',
     darkHex: '#818cf8',
   },
   {
     text: 'text-yellow-700 dark:text-yellow-400',
     bg: 'bg-yellow-600 dark:bg-yellow-500',
+    soft: 'bg-yellow-600/10 text-yellow-700 hover:bg-yellow-600/20 dark:bg-yellow-500/15 dark:text-yellow-400 dark:hover:bg-yellow-500/25',
     hex: '#ca8a04',
     darkHex: '#facc15',
   },
@@ -93,6 +105,8 @@ export interface AgentVisual {
   colorClass: string;
   /** 用于圆形 badge 背景的 Tailwind 颜色 class。 */
   bgClass: string;
+  /** 柔和填充按钮（浅底 + 深字）的 Tailwind class，跟随 agent 主题色。 */
+  softClass: string;
   /** 亮色模式下 Logo 小苗的 hex 颜色。 */
   hex: string;
   /** 暗色模式下 Logo 小苗的 hex 颜色。 */
@@ -112,6 +126,7 @@ export function getAgentVisual(name: string): AgentVisual {
   return {
     colorClass: p.text,
     bgClass: p.bg,
+    softClass: p.soft,
     hex: p.hex,
     darkHex: p.darkHex,
     initial: safe.charAt(0).toLowerCase(),

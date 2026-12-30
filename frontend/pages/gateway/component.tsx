@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Logo } from '@/components/icons';
+import { ChatOutlineIcon, Logo, RobotIcon } from '@/components/icons';
 import { PasswordInput } from '@/components/PasswordInput';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
@@ -182,6 +182,8 @@ function GatewayPage() {
                           </span>
                           <Button
                             size="sm"
+                            variant="bare"
+                            className={visual.softClass}
                             disabled={isExpanded}
                             onClick={() => handleEnter(agent)}
                           >
@@ -221,19 +223,34 @@ function GatewayPage() {
                             <div className="grid grid-cols-2 gap-2">
                               <Button
                                 type="submit"
-                                className="w-full text-base"
+                                variant="bare"
+                                className={`w-full text-base ${visual.softClass}`}
                                 disabled={form.loading}
                               >
-                                {form.loading ? '登录中…' : '进入 Agent'}
+                                {form.loading ? (
+                                  '登录中…'
+                                ) : (
+                                  <>
+                                    <RobotIcon size={17} />
+                                    进入 Agent
+                                  </>
+                                )}
                               </Button>
                               <Button
                                 type="button"
-                                variant="outline"
-                                className="w-full text-base"
+                                variant="bare"
+                                className={`w-full text-base ${visual.softClass}`}
                                 disabled={form.loading}
                                 onClick={() => handleLoginSubmit(agent.name)}
                               >
-                                {form.loading ? '登录中…' : '进入聊天室'}
+                                {form.loading ? (
+                                  '登录中…'
+                                ) : (
+                                  <>
+                                    <ChatOutlineIcon size={17} />
+                                    进入聊天室
+                                  </>
+                                )}
                               </Button>
                             </div>
                           </form>
