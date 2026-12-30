@@ -35,10 +35,13 @@ func registerGatewayPage() {
 	ver := internal.Version()
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := strings.Trim(r.URL.Path, "/")
-		if p == "" || p == "admin" || p == "gw" {
+		if p == "" || p == "admin" || p == "gw" || p == "chatroom" {
 			page := "gw/index.html"
-			if p == "admin" {
+			switch p {
+			case "admin":
 				page = "admin/index.html"
+			case "chatroom":
+				page = "gw/chatroom/index.html"
 			}
 			data, err := fs.ReadFile(sub, page)
 			if err != nil {
@@ -56,8 +59,15 @@ func registerGatewayPage() {
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		// 直接访问页面文件会绕过上面的注入逻辑，泄漏原始占位符，统一重定向
-		if path == "gw/index.html" || path == "admin/index.html" {
-			http.Redirect(w, r, "/"+strings.SplitN(path, "/", 2)[0]+"/", http.StatusFound)
+		switch path {
+		case "gw/index.html":
+			http.Redirect(w, r, "/gw/", http.StatusFound)
+			return
+		case "admin/index.html":
+			http.Redirect(w, r, "/admin/", http.StatusFound)
+			return
+		case "gw/chatroom/index.html":
+			http.Redirect(w, r, "/chatroom/", http.StatusFound)
 			return
 		}
 		// 屏蔽 agent-only 顶层页面：vite 把所有页面的 index.html 都构建到

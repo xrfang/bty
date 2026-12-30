@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"bty/internal/gwproto"
 	"bty/internal/ratelimit"
 
 	"go.xrfang.cn/hap/v2"
@@ -22,15 +23,10 @@ import (
 // 成功登录后 reset 清空（防"已知密码 DoS"）。
 var loginLimiter = ratelimit.New(time.Minute, 5)
 
-// handleSelect 对指定 agent 重新广播一次凭据验证，成功则把该 agent 侧的
-// uid 写入本设备 device 行，并返回前端跳转地址。
-// 不复用登录时的验证结果：确保 agent 此刻在线且凭据有效。
-//
-// 成功登录 reset 该 key，避免"已知密码 DoS"。
-func handleSelect(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	login := arg.Get[string](a, "login")
-	passwd := arg.Get[string](a, "passwd")
-	agentName := arg.Get[string](a, "agent_name")
+// verifyAgentLogin 校验 agent 在线且凭据有效，供 /api/select 与聊天室登录共用。
+// 成功返回命中的 agentConn 与 auth reply 并清空该 key 的限流计数；失败返回 hap 失败响应。
+// op 是调用方端点名，仅用于失败日志。
+func verifyAgentLogin(r *http.Request, agentName, login, passwd, op string) (*agentConn, *gwproto.AuthReplyData, any) {
 	ip := clientIP(r.RemoteAddr)
 
 	agentsMu.RLock()
@@ -42,38 +38,53 @@ func handleSelect(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 	}
 	// 登录失败日志：凭据错误 / agent 离线 / 通信失败 / 限流，用于后续联动第三方工具。
 	// 不记录 passwd，避免敏感信息进日志；RemoteAddr 含端口，IP 维度足够限流关联。
-	logSelectFail := func(reason string) {
-		yal.Log("gateway: /api/select 失败 reason={{reason}} agent={{agent_name}} login={{login}} ip={{ip}}",
-			"reason", reason, "agent_name", agentName, "login", login, "ip", r.RemoteAddr)
+	logFail := func(reason string) {
+		yal.Log("gateway: {{op}} 失败 reason={{reason}} agent={{agent_name}} login={{login}} ip={{ip}}",
+			"op", op, "reason", reason, "agent_name", agentName, "login", login, "ip", r.RemoteAddr)
 	}
 
 	if ac == nil {
-		logSelectFail("agent_offline")
-		return fail(502, "agent 已离线")
+		logFail("agent_offline")
+		return nil, nil, fail(502, "agent 已离线")
 	}
-
-	// gw_device 是浏览器当前的 gateway 侧 uuid（下游用于绑定设备身份）。
-	gwUUID := requestDeviceUUID(r)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	reply, err := ac.sendAuthVerify(ctx, login, passwd)
 	if err != nil || reply == nil {
-		logSelectFail("comm_failed")
-		return fail(502, "agent 已离线")
+		logFail("comm_failed")
+		return nil, nil, fail(502, "agent 已离线")
 	}
 	if !reply.Success {
 		// 仅在凭据错误时递增计数；limit 满了不再递增，只返回 429。
 		if !loginLimiter.Allow(loginKey(agentName, login, ip)) {
-			logSelectFail("rate_limited")
-			return fail(http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")
+			logFail("rate_limited")
+			return nil, nil, fail(http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")
 		}
-		logSelectFail("invalid_credentials")
-		return fail(402, "凭据错误")
+		logFail("invalid_credentials")
+		return nil, nil, fail(402, "凭据错误")
 	}
 
 	// 成功登录：清空该 key 的计数，防"已知密码 DoS"。
 	loginLimiter.Reset(loginKey(agentName, login, ip))
+	return ac, reply, nil
+}
+
+// handleSelect 对指定 agent 重新广播一次凭据验证，成功则把该 agent 侧的
+// uid 写入本设备 device 行，并返回前端跳转地址。
+// 不复用登录时的验证结果：确保 agent 此刻在线且凭据有效。
+func handleSelect(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	login := arg.Get[string](a, "login")
+	passwd := arg.Get[string](a, "passwd")
+	agentName := arg.Get[string](a, "agent_name")
+
+	ac, reply, failReply := verifyAgentLogin(r, agentName, login, passwd, "/api/select")
+	if failReply != nil {
+		return failReply
+	}
+
+	// gw_device 是浏览器当前的 gateway 侧 uuid（下游用于绑定设备身份）。
+	gwUUID := requestDeviceUUID(r)
 
 	// 记录本设备在各 agent 侧的身份：agent 登录成功即在此写入（Q7）。
 	identity := loadDeviceIdentity(gwUUID)
