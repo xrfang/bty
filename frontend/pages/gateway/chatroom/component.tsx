@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BoxArrowRightIcon,
-  ChatIcon,
   DoorOpenIcon,
   Logo,
   PaperPlaneIcon,
@@ -37,6 +36,7 @@ import {
   chatWait,
 } from '@/lib/api';
 import { RESIZE_HANDLE_CLASS } from '@/lib/layout';
+import { dateGroupKey } from '@/pages/agent/chat/types';
 import { useSidebarResize } from '@/pages/agent/chat/use-sidebar-resize';
 
 // 已读水位线只在客户端 localStorage：键 = 参与者 UUID + 频道 ID，值 = 最后读到的 seq。
@@ -149,6 +149,63 @@ function channelBadgeClass(active: boolean): string {
   return 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700/70 hover:border-neutral-300 dark:hover:border-neutral-600';
 }
 
+// 频道分组配色与 chat session 侧栏一致（今天=主题绿 / 昨天=琥珀 / 本周=纯蓝 / 30 天内=中性灰）。
+type ChannelGroupKey = 'today' | 'yesterday' | 'week' | 'older';
+const CHANNEL_GROUP_STYLE: Record<
+  ChannelGroupKey,
+  { bar: string; label: string; time: string; badge: string }
+> = {
+  today: {
+    bar: 'bg-grp-today',
+    label: 'text-grp-today-text',
+    time: 'text-grp-today-text',
+    badge: 'bg-grp-today/13 text-grp-today-text',
+  },
+  yesterday: {
+    bar: 'bg-grp-yesterday',
+    label: 'text-grp-yesterday',
+    time: 'text-grp-yesterday',
+    badge: 'bg-grp-yesterday/13 text-grp-yesterday',
+  },
+  week: {
+    bar: 'bg-grp-week',
+    label: 'text-grp-week',
+    time: 'text-grp-week',
+    badge: 'bg-grp-week/13 text-grp-week',
+  },
+  older: {
+    bar: 'bg-neutral-300 dark:bg-neutral-600',
+    label: 'text-neutral-500 dark:text-neutral-400',
+    time: 'text-neutral-400 dark:text-neutral-500',
+    badge: 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400',
+  },
+};
+const CHANNEL_GROUP_LABELS: { key: ChannelGroupKey; label: string }[] = [
+  { key: 'today', label: '今天' },
+  { key: 'yesterday', label: '昨天' },
+  { key: 'week', label: '本周' },
+  { key: 'older', label: '30 天内' },
+];
+
+// 按最后活跃时间把频道分到 今天/昨天/本周/30 天内 四组（与 chat session 侧栏同款分组）。
+// 频道无归档机制，故不丢弃 30 天外的频道，统一落入「30 天内」组。
+function groupChannelsByDate(channels: ChatChannel[]) {
+  const buckets: Record<ChannelGroupKey, ChatChannel[]> = {
+    today: [],
+    yesterday: [],
+    week: [],
+    older: [],
+  };
+  for (const c of channels) {
+    buckets[dateGroupKey(c.last_time * 1000)].push(c);
+  }
+  return CHANNEL_GROUP_LABELS.map(({ key, label }) => ({
+    key,
+    label,
+    items: buckets[key],
+  })).filter((g) => g.items.length > 0);
+}
+
 const MEMBER_MIN_WIDTH = 180;
 const MEMBER_MAX_WIDTH = 400;
 const MEMBER_DEFAULT_WIDTH = 224;
@@ -201,13 +258,15 @@ function ChatroomPage() {
 
   const [draft, setDraft] = useState('');
   const [showMembers, setShowMembers] = useState(true);
+  const [channelMenuId, setChannelMenuId] = useState<string | null>(null);
+  const channelMenuRef = useRef<HTMLDivElement>(null);
+  useClickOutside(channelMenuRef, () => setChannelMenuId(null), channelMenuId !== null);
   // 左下角用户区「...」菜单（目前只有「退出」一项）。
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   useClickOutside(userMenuRef, () => setUserMenuOpen(false), userMenuOpen);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelName, setNewChannelName] = useState('');
-  const [newChannelMemo, setNewChannelMemo] = useState('');
   const [newChannelError, setNewChannelError] = useState('');
 
   // 页内取昵称表单（401 not_registered 时显示）。
@@ -267,6 +326,9 @@ function ChatroomPage() {
     () => channels.find((c) => c.id === activeChannelId) ?? null,
     [channels, activeChannelId],
   );
+
+  // 当前用户是否为活跃频道的成员（订阅者）：决定是否显示「退出频道」按钮。
+  const isMember = useMemo(() => !!me && members.some((m) => m.uuid === me.uuid), [members, me]);
 
   // 停掉所有定时器与等待循环（401 跳转前必须调用，避免继续请求轰炸）。
   const stopAll = useCallback(() => {
@@ -509,7 +571,6 @@ function ChatroomPage() {
 
   const openNewChannel = () => {
     setNewChannelName('');
-    setNewChannelMemo('');
     setNewChannelError('');
     setNewChannelOpen(true);
   };
@@ -521,7 +582,7 @@ function ChatroomPage() {
       return;
     }
     try {
-      const ch = await chatCreateChannel(name, newChannelMemo.trim());
+      const ch = await chatCreateChannel(name, '');
       setNewChannelOpen(false);
       await refreshChannels();
       void enterChannel(ch.id);
@@ -539,8 +600,19 @@ function ChatroomPage() {
     if (!channelId) return;
     try {
       await chatLeaveChannel(channelId);
+      // 退出后回到聊天室首页，不保留已退出频道的消息或成员状态。
+      switchTokenRef.current += 1;
+      activeChannelIdRef.current = null;
+      setActiveChannelId(null);
+      setMembers([]);
+      setMessages([]);
+      setOptimistic([]);
+      setDraft('');
+      setPendingMentions([]);
+      setMentionQuery(null);
+      setMentionCandidates([]);
+      setChannelMenuId(null);
       await refreshChannels();
-      void loadMembers(channelId);
     } catch (err) {
       handleApiError(err);
     }
@@ -594,7 +666,10 @@ function ChatroomPage() {
     setPendingMentions((prev) => (prev.some((x) => x.uuid === p.uuid) ? prev : [...prev, p]));
     setMentionQuery(null);
     setMentionCandidates([]);
-    el?.focus();
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(replaced.length, replaced.length);
+    });
   };
 
   const submitNickname = async () => {
@@ -706,6 +781,68 @@ function ChatroomPage() {
     );
   }
 
+  // 成员面板内容（桌面右侧栏与移动端底部抽屉共用）。
+  const memberPanel = (
+    <>
+      <div className="h-12 flex items-center px-4 border-b border-neutral-200 dark:border-neutral-800 flex-shrink-0">
+        <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">成员</span>
+        <span className="ml-1.5 text-xs text-neutral-400">{members.length}</span>
+        {isMember && (
+          <button
+            type="button"
+            onClick={() => void leaveChannel()}
+            aria-label="退出频道"
+            title="退出频道（取消订阅）"
+            className={`ml-auto inline-flex ${CONTROL_ICON} items-center justify-center rounded transition-colors text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-neutral-200`}
+          >
+            <DoorOpenIcon size={18} />
+          </button>
+        )}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
+        {members.map((member) => {
+          const name = member.nickname;
+          const isAgent = !!member.owner;
+          const identity = isAgent
+            ? (member.owner ?? '')
+            : member.login
+              ? member.auth_agent
+                ? `${member.login}@${member.auth_agent}`
+                : member.login
+              : '';
+          return (
+            <button
+              type="button"
+              key={member.uuid}
+              disabled={member.uuid === me?.uuid}
+              onClick={() => {
+                if (member.uuid === me?.uuid) return;
+                selectMention(member);
+                if (sidebar.isMobile) setShowMembers(false);
+              }}
+              className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-default disabled:hover:bg-transparent"
+            >
+              <Avatar name={name} size={28} />
+              <div className="flex-1 min-w-0">
+                <div className="truncate text-sm text-neutral-700 dark:text-neutral-200">
+                  {name}
+                </div>
+                <div className="flex items-center gap-1 truncate text-xs text-neutral-400">
+                  {isAgent ? (
+                    <RobotIcon size={12} className="shrink-0" />
+                  ) : (
+                    <PersonIcon size={12} className="shrink-0" />
+                  )}
+                  <span className="truncate">{identity}</span>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+
   return (
     <>
       {sidebar.isMobile && sidebar.sidebarOpen && (
@@ -754,37 +891,111 @@ function ChatroomPage() {
           </div>
           <div className="flex-1 relative overflow-hidden">
             <div className="h-full overflow-y-auto px-3">
-              <div className="space-y-1.5">
-                {channels.map((channel) => {
-                  const active = channel.id === activeChannel?.id;
-                  return (
-                    <button
-                      type="button"
-                      key={channel.id}
-                      onClick={() => void enterChannel(channel.id)}
-                      className={`relative w-full text-left pl-3 pr-3 py-2 rounded-lg text-sm transition-colors cursor-pointer flex items-center gap-2.5 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900 ${channelBadgeClass(active)}`}
+              {groupChannelsByDate(channels).map((group) => (
+                <div key={group.key} className="mb-2">
+                  <div className="flex items-center gap-1.5 px-3 pt-1 pb-1.5 select-none">
+                    <span
+                      className={`w-1 h-3 rounded-sm ${CHANNEL_GROUP_STYLE[group.key].bar}`}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={`text-xs font-bold tracking-wide ${CHANNEL_GROUP_STYLE[group.key].label}`}
                     >
-                      <span className="shrink-0 text-neutral-600 dark:text-neutral-500">
-                        <ChatIcon size={18} />
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="truncate text-neutral-900 dark:text-neutral-100">
-                          {channel.name}
+                      {group.label}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-1.5 rounded ${CHANNEL_GROUP_STYLE[group.key].badge}`}
+                    >
+                      {group.items.length}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {group.items.map((channel) => {
+                      const active = channel.id === activeChannel?.id;
+                      const timeStyle = CHANNEL_GROUP_STYLE[group.key].time;
+                      return (
+                        <div
+                          key={channel.id}
+                          ref={channelMenuId === channel.id ? channelMenuRef : undefined}
+                          className={`group relative rounded-lg ${channelBadgeClass(active)}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void enterChannel(channel.id)}
+                            className="w-full text-left pl-3 pr-9 py-2 rounded-lg text-sm transition-colors cursor-pointer flex items-center gap-2.5 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900"
+                          >
+                            <div className="flex-1 min-w-0">
+                              <div className="truncate text-neutral-900 dark:text-neutral-100">
+                                {channel.name}
+                              </div>
+                              <div className="text-[13px] truncate mt-1">
+                                <span className={timeStyle}>
+                                  {formatLastTime(channel.last_time)}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                          {unreadMap[channel.id] && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute right-[10px] top-[10px] z-10 w-2 h-2"
+                              title="有新消息"
+                            >
+                              <span className="absolute inset-0 rounded-full bg-rose-500 dark:bg-rose-400" />
+                              <span className="absolute inset-0 rounded-full border border-rose-500 dark:border-rose-400 animate-breathe" />
+                            </span>
+                          )}
+                          <div
+                            className={`absolute right-1 top-1/2 -translate-y-1/2 flex items-center transition-opacity ${
+                              active || channelMenuId === channel.id || unreadMap[channel.id]
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-label={`${channel.name} 菜单`}
+                              title="频道菜单"
+                              onClick={() =>
+                                setChannelMenuId((v) => (v === channel.id ? null : channel.id))
+                              }
+                              className={`inline-flex ${CONTROL_ICON} items-center justify-center rounded hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-500`}
+                            >
+                              <ThreeDotsIcon size={14} />
+                            </button>
+                          </div>
+                          {channelMenuId === channel.id && (
+                            <div className="absolute right-1 top-full mt-1 w-32 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg py-1 z-20">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (active) {
+                                    void leaveChannel();
+                                  } else {
+                                    setChannelMenuId(null);
+                                    void (async () => {
+                                      try {
+                                        await chatLeaveChannel(channel.id);
+                                        await refreshChannels();
+                                      } catch (err) {
+                                        handleApiError(err);
+                                      }
+                                    })();
+                                  }
+                                }}
+                                className="w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700 flex items-center gap-2 text-red-600 dark:text-red-400"
+                              >
+                                <DoorOpenIcon size={16} />
+                                <span>退出频道</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <div className="text-[13px] truncate mt-1 text-neutral-400">
-                          {formatLastTime(channel.last_time)}
-                        </div>
-                      </div>
-                      {unreadMap[channel.id] && (
-                        <span
-                          className="shrink-0 w-2.5 h-2.5 rounded-full bg-red-500"
-                          title="有新消息"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
           {/* 底部当前用户 + 「...」菜单（沿用 agent chat 用户区样式） */}
@@ -996,14 +1207,13 @@ function ChatroomPage() {
               <div className="h-full overflow-y-auto relative">
                 <div className="w-full max-w-3xl mx-auto px-6 min-h-full flex flex-col">
                   <div className="my-auto py-8 flex flex-col items-center text-center">
-                    <Logo size={48} />
-                    <h1 className="mt-4 text-2xl font-bold text-neutral-900 dark:text-neutral-100">
+                    <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
                       欢迎光临 Bot.any 聊天室
                     </h1>
-                    <p className="mt-2 text-neutral-500 dark:text-neutral-400">
+                    <p className="mt-3 text-neutral-500 dark:text-neutral-400">
                       从左侧选择一个频道开始聊天，或新建一个频道。
                     </p>
-                    <Button className="mt-6" onClick={openNewChannel}>
+                    <Button className="mt-8" onClick={openNewChannel}>
                       <PlusCircleIcon />
                       <span className="text-base">新建频道</span>
                     </Button>
@@ -1018,67 +1228,43 @@ function ChatroomPage() {
           )}
         </div>
 
-        {/* 右侧：成员列表（可拖拽宽度） */}
-        {activeChannel && showMembers && (
+        {/* 右侧：成员列表（桌面可拖拽宽度；移动端底部上滑抽屉，与 chat session 文件抽屉同款） */}
+        {activeChannel && (
           <>
-            <div
-              className={`${RESIZE_HANDLE_CLASS} select-none ${memberResizing ? 'bg-primary' : ''}`}
-              onMouseDown={startMemberResize}
-            />
-            <aside
-              className="flex flex-col select-none border-l border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 overflow-hidden"
-              style={{ width: memberWidth }}
-            >
-              <div className="h-12 flex items-center px-4 border-b border-neutral-200 dark:border-neutral-800 flex-shrink-0">
-                <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
-                  成员
-                </span>
-                <span className="ml-1.5 text-xs text-neutral-400">{members.length}</span>
-                <button
-                  type="button"
-                  onClick={() => void leaveChannel()}
-                  aria-label="退出频道"
-                  title="退出频道（取消订阅）"
-                  className={`ml-auto inline-flex ${CONTROL_ICON} items-center justify-center rounded transition-colors text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-neutral-200`}
+            {!sidebar.isMobile && showMembers && (
+              <>
+                <div
+                  className={`${RESIZE_HANDLE_CLASS} select-none ${memberResizing ? 'bg-primary' : ''}`}
+                  onMouseDown={startMemberResize}
+                />
+                <aside
+                  className="flex flex-col select-none border-l border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 overflow-hidden"
+                  style={{ width: memberWidth }}
                 >
-                  <DoorOpenIcon size={18} />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-                {members.map((member) => {
-                  const name = member.nickname;
-                  const isAgent = !!member.owner;
-                  const identity = isAgent
-                    ? (member.owner ?? '')
-                    : member.login
-                      ? member.auth_agent
-                        ? `${member.login}@${member.auth_agent}`
-                        : member.login
-                      : '';
-                  return (
-                    <div
-                      key={member.uuid}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                    >
-                      <Avatar name={name} size={28} />
-                      <div className="flex-1 min-w-0">
-                        <div className="truncate text-sm text-neutral-700 dark:text-neutral-200">
-                          {name}
-                        </div>
-                        <div className="flex items-center gap-1 truncate text-xs text-neutral-400">
-                          {isAgent ? (
-                            <RobotIcon size={12} className="shrink-0" />
-                          ) : (
-                            <PersonIcon size={12} className="shrink-0" />
-                          )}
-                          <span className="truncate">{identity}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </aside>
+                  {memberPanel}
+                </aside>
+              </>
+            )}
+            {sidebar.isMobile && (
+              <>
+                <div
+                  className={`fixed inset-0 bg-black/30 z-30 select-none transition-opacity duration-300 ${
+                    showMembers ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                  onClick={() => setShowMembers(false)}
+                />
+                <div
+                  className={`fixed left-0 right-0 max-h-[75vh] select-none bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 shadow-[0_-4px_20px_rgba(0,0,0,0.15)] z-40 flex flex-col transition-[bottom] duration-300 ease-in-out rounded-t-sm ${
+                    showMembers ? 'bottom-0' : '-bottom-full'
+                  }`}
+                >
+                  <div className="w-full flex justify-center pt-2 pb-1">
+                    <div className="w-10 h-1 rounded-full bg-neutral-300 dark:bg-neutral-600" />
+                  </div>
+                  {memberPanel}
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
@@ -1101,18 +1287,6 @@ function ChatroomPage() {
               className="w-full text-base"
               placeholder="频道名称"
               autoFocus
-            />
-            <Input
-              type="text"
-              autoComplete="off"
-              value={newChannelMemo}
-              onChange={(e) => setNewChannelMemo(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void createChannel();
-                if (e.key === 'Escape') setNewChannelOpen(false);
-              }}
-              className="w-full text-base"
-              placeholder="频道说明（可选）"
             />
             {newChannelError && (
               <p className="text-sm text-red-500 dark:text-red-400 text-center">
