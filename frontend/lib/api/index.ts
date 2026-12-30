@@ -3,6 +3,7 @@
 
 export * from './admin';
 export * from './archive';
+export * from './chatroom';
 export * from './core';
 export * from './notifications';
 export * from './paths';

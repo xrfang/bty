@@ -34,11 +34,24 @@ func agentDeviceCookieName(agentName string) string {
 // gateway 与 agent 共用同一张表结构，但 identity 的解释各自不同：
 // agent 存 uid 的十进制串；gateway 存本 JSON——管理员授权与各 agent 的
 // 用户身份都挂在同一行上（浏览器只持一个 gw_device）。
+// chatSession 是 device.identity 里的聊天会话字段。
+// agent/login 一并存入，便于日志与审计，无需每次回查 participants。
+type chatSession struct {
+	Participant string `json:"participant"` // participants.uuid
+	Agent       string `json:"agent"`       // 登录来源 agent 名
+	Login       string `json:"login"`       // 该 agent 侧登录名
+	Since       int64  `json:"since"`       // 会话签发时间，unix 秒（30 天绝对上限起算点）
+}
+
 type deviceIdentity struct {
 	// AdminUntil 非零表示本设备已通过 OTP 管理员登录，值为到期 unix 秒。
 	AdminUntil int64 `json:"admin_until,omitempty"`
 	// Agents 是 agent 名 → 该 agent 侧的用户 uid（十进制串）。
 	Agents map[string]string `json:"agents,omitempty"`
+	// Logins 是 agent 名 → 该 agent 侧登录名。仅用于聊天室未登记时页内补登记。
+	Logins map[string]string `json:"logins,omitempty"`
+	// Chat 是聊天会话；未登录聊天室时为空。
+	Chat *chatSession `json:"chat,omitempty"`
 }
 
 // newDeviceUUID 生成 128 位随机 uuid（hex 编码）。

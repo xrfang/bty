@@ -95,6 +95,20 @@ func handleSelect(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 		identity.Agents = map[string]string{}
 	}
 	identity.Agents[agentName] = reply.Identity
+	if identity.Logins == nil {
+		identity.Logins = map[string]string{}
+	}
+	identity.Logins[agentName] = login
+	// 若该 (auth_agent, auth_login) 已登记 participant，顺带写入聊天会话；
+	// 否则用户从 gateway 登录后进 /chatroom 会陷入 401 循环。
+	if p := lookupParticipant(agentName, login); p != nil {
+		identity.Chat = &chatSession{
+			Participant: p.UUID,
+			Agent:       agentName,
+			Login:       login,
+			Since:       time.Now().Unix(),
+		}
+	}
 	gwUUID = bindDevice(gwUUID, marshalIdentity(identity))
 	setGwDeviceCookie(w, gwUUID)
 	// agent 侧 device uuid 由 agent 签发，gateway 只负责种下 cookie。

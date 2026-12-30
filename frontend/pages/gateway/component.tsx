@@ -29,14 +29,6 @@ const emptyForm = (): FormState => ({
   error: '',
 });
 
-// 聊天室参与者（登录/登记成功后写入 sessionStorage，供聊天室页读取当前用户）。
-const CHAT_PARTICIPANT_KEY = 'bty-chat-participant';
-
-interface ChatParticipant {
-  uuid: string;
-  nickname: string;
-}
-
 function GatewayPage() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [loggedIn, setLoggedIn] = useState(false);
@@ -44,6 +36,7 @@ function GatewayPage() {
   const [loadError, setLoadError] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [forms, setForms] = useState<Record<string, FormState>>({});
+  // 未登记时的取昵称弹窗：登记成功后才跳转聊天室。
   const [nicknameFor, setNicknameFor] = useState<{
     agentName: string;
     login: string;
@@ -118,15 +111,7 @@ function GatewayPage() {
     }
   };
 
-  // 进入聊天室：先校验凭据，已登记则直接进，未登记则弹昵称输入。
-  const enterChatroom = (participant: ChatParticipant, redirect?: string) => {
-    try {
-      sessionStorage.setItem(CHAT_PARTICIPANT_KEY, JSON.stringify(participant));
-    } catch {
-      // sessionStorage 不可用时忽略，聊天室页会回退到默认昵称
-    }
-    window.location.href = redirect || '/chatroom';
-  };
+  // 进入聊天室：已登记直接跳；未登记先弹取昵称弹窗，登记成功后才跳转。
   const handleChatSubmit = async (name: string) => {
     const form = forms[name] || emptyForm();
     if (!form.login || !form.passwd) {
@@ -137,7 +122,7 @@ function GatewayPage() {
     try {
       const res = await post<{
         registered: boolean;
-        participant?: ChatParticipant;
+        participant?: { uuid: string; nickname: string };
         redirect?: string;
       }>('/api/chat/login', {
         login: form.login,
@@ -145,9 +130,10 @@ function GatewayPage() {
         agent_name: name,
       });
       updateForm(name, { chatLoading: false });
-      if (res.data?.registered && res.data.participant) {
-        enterChatroom(res.data.participant, res.data.redirect);
+      if (res.data?.registered) {
+        window.location.href = res.data.redirect || '/chatroom';
       } else {
+        // 未登记：先取昵称，登记成功后再跳转。
         setNicknameFor({ agentName: name, login: form.login, passwd: form.passwd });
         setNickname('');
         setNicknameError('');
@@ -156,6 +142,8 @@ function GatewayPage() {
       updateForm(name, { chatLoading: false, error: err?.mesg || '登录失败' });
     }
   };
+
+  // 取昵称弹窗提交：登记成功后跳转聊天室。
   const handleNicknameSubmit = async () => {
     if (!nicknameFor) return;
     const nick = nickname.trim();
@@ -166,7 +154,7 @@ function GatewayPage() {
     setNicknameLoading(true);
     setNicknameError('');
     try {
-      const res = await post<{ participant?: ChatParticipant; redirect?: string }>(
+      const res = await post<{ participant?: { uuid: string; nickname: string }; redirect?: string }>(
         '/api/chat/register',
         {
           login: nicknameFor.login,
@@ -175,8 +163,8 @@ function GatewayPage() {
           nickname: nick,
         },
       );
-      if (res.data?.participant) {
-        enterChatroom(res.data.participant, res.data.redirect);
+      if (res.data?.redirect) {
+        window.location.href = res.data.redirect;
       } else {
         setNicknameError('登记失败');
         setNicknameLoading(false);
@@ -379,7 +367,7 @@ function GatewayPage() {
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleNicknameSubmit();
+                if (e.key === 'Enter') void handleNicknameSubmit();
                 if (e.key === 'Escape') setNicknameFor(null);
               }}
               className="w-full text-base"
@@ -398,7 +386,11 @@ function GatewayPage() {
               >
                 取消
               </Button>
-              <Button size="sm" onClick={handleNicknameSubmit} disabled={nicknameLoading}>
+              <Button
+                size="sm"
+                onClick={() => void handleNicknameSubmit()}
+                disabled={nicknameLoading}
+              >
                 {nicknameLoading ? '登记中…' : '进入聊天室'}
               </Button>
             </div>

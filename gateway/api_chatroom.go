@@ -71,11 +71,16 @@ func handleChatLogin(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 
 	p := lookupParticipant(agentName, login)
 	if p == nil {
+		// 未登记：仍记录本设备在该 agent 侧的登录名并下发 cookie，
+		// 否则 /chatroom 的 /api/chat/me 因 Logins 为空返回 no_session，把用户弹回登录页。
+		recordChatLogin(w, r, agentName, login)
 		return hap.Reply(http.StatusOK).WithData(map[string]any{
 			"success":    true,
 			"registered": false,
 		})
 	}
+	// 已登记：签发聊天会话（写 identity.Chat + 下发 gw_device）。
+	bindChatSession(w, r, p.UUID, agentName, login)
 	return hap.Reply(http.StatusOK).WithData(map[string]any{
 		"success":     true,
 		"registered":  true,
@@ -100,6 +105,8 @@ func handleChatRegister(a *arg.Args, w http.ResponseWriter, r *http.Request) any
 
 	// 并发登记时唯一索引会挡住重复插入，OR IGNORE 后统一回查，保证幂等。
 	p := registerParticipant(agentName, login, nickname)
+	// 登记成功：签发聊天会话（写 identity.Chat + 下发 gw_device）。
+	bindChatSession(w, r, p.UUID, agentName, login)
 	return hap.Reply(http.StatusOK).WithData(map[string]any{
 		"success":     true,
 		"participant": p,

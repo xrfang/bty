@@ -121,6 +121,8 @@ func Handler(ctx context.Context, cmd *cli.Command) (err error) {
 				time.Now().Unix()-deviceIdleWindow)
 		}
 	}()
+	// 聊天频道 30 天整频道清理（每小时扫一次）。
+	startChatCleanup()
 	if useTLS {
 		srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 			if pc, ok := c.(*peekConn); ok && pc.plaintext {

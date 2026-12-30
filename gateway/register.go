@@ -26,6 +26,7 @@ func register(db *sql.DB, workDir string) {
 	apiOTPSync(db)
 	apiSelect()
 	apiChatroom()
+	apiChat()
 	apiAdminSchema()
 	registerVersion()
 

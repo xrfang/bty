@@ -23,7 +23,7 @@ func TestSchemaInitGroups(t *testing.T) {
 				"models", "vendors", "token_usage"},
 			[]string{"agents"}},
 		{"gateway",
-			[]string{"config", "agents", "participants", "channels", "channel_members", "channel_messages"},
+			[]string{"config", "agents", "participants", "channels", "channel_members", "channel_messages", "message_mentions"},
 			[]string{"users", "sessions", "models"}},
 		{"",
 			[]string{"config"},
@@ -80,7 +80,8 @@ func TestSchemaFSContents(t *testing.T) {
 			"serve/token_usage.sql", "serve/users.sql", "serve/vendors.sql",
 			"serve/scheduled_tasks.sql", "serve/schedule_exec.sql"}},
 		{"gateway", []string{"config.sql", "device.sql", "gateway/agents.sql", "gateway/artifacts.sql",
-			"gateway/participants.sql", "gateway/channels.sql", "gateway/channel_members.sql", "gateway/channel_messages.sql"}},
+			"gateway/participants.sql", "gateway/channels.sql", "gateway/channel_members.sql", "gateway/channel_messages.sql",
+			"gateway/message_mentions.sql"}},
 		{"", []string{"config.sql", "device.sql"}},
 	}
 	for _, c := range cases {

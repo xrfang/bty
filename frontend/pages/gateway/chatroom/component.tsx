@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChatIcon,
   Logo,
@@ -12,148 +12,129 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { CONTROL_ICON } from '@/components/ui/control';
 import { Input } from '@/components/ui/input';
+import { showToast } from '@/components/ui/toast';
 import { getAgentVisual } from '@/lib/agent-identity';
+import {
+  type ChatApiError,
+  type ChatChannel,
+  type ChatMe,
+  type ChatMember,
+  type ChatMessage,
+  type ChatWaitEvent,
+  chatCreateChannel,
+  chatLeaveChannel,
+  chatListChannels,
+  chatListMembers,
+  chatListMessages,
+  chatMe,
+  chatPostMessage,
+  chatRegister,
+  chatSearchParticipants,
+  chatWait,
+} from '@/lib/api';
 import { RESIZE_HANDLE_CLASS } from '@/lib/layout';
 import { useSidebarResize } from '@/pages/agent/chat/use-sidebar-resize';
 
-// 聊天室当前为 mock：频道/成员/消息均为假数据，用于讨论排版细节。
-// 视觉严格沿用 agent chat 的侧栏/头部/消息区/输入区元素与样式。
+// 已读水位线只在客户端 localStorage：键 = 参与者 UUID + 频道 ID，值 = 最后读到的 seq。
+const WM_PREFIX = 'bty-chat-wm';
 
-interface Member {
-  uuid: string;
-  nickname: string;
-  online: boolean;
-  /** agent 参与者：owner = agents.name；人参与者：undefined */
-  owner?: string;
-  /** 人参与者：认证所用 agent 名 */
-  authAgent?: string;
-  /** 人参与者：该 agent 侧登录名 */
-  authLogin?: string;
+function wmKey(participant: string, channel: string): string {
+  return `${WM_PREFIX}:${participant}:${channel}`;
 }
 
-interface Message {
-  id: string;
-  senderUuid: string;
-  content: string;
-  time: string;
+function getWatermark(participant: string, channel: string): number {
+  try {
+    const v = localStorage.getItem(wmKey(participant, channel));
+    return v ? Number(v) || 0 : 0;
+  } catch {
+    return 0;
+  }
 }
 
-interface Channel {
-  id: string;
-  name: string;
-  memo: string;
-  lastTime: string;
-  unread: number;
-  members: Member[];
-  messages: Message[];
+// 水位线只前进不回退。
+function advanceWatermark(participant: string, channel: string, seq: number): void {
+  try {
+    if (seq > getWatermark(participant, channel)) {
+      localStorage.setItem(wmKey(participant, channel), String(seq));
+    }
+  } catch {
+    // localStorage 不可用时忽略
+  }
 }
 
-const ME: Member = {
-  uuid: 'me',
-  nickname: '我',
-  online: true,
-  authLogin: 'user1',
-  authAgent: 'agent1',
-};
+// 客户端生成 uuidv4；crypto.randomUUID 不可用时退回手工构造。
+function newUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
-const MOCK_CHANNELS: Channel[] = [
-  {
-    id: 'c1',
-    name: '产品讨论',
-    memo: '讨论 Bot.any 聊天室的产品形态与交互细节',
-    lastTime: '10:24',
-    unread: 2,
-    members: [
-      ME,
-      { uuid: 'u2', nickname: '小林', online: true, authLogin: 'lin', authAgent: 'agent1' },
-      { uuid: 'u3', nickname: '阿May', online: true, authLogin: 'may', authAgent: 'agent2' },
-      { uuid: 'a1', nickname: '小苗', online: true, owner: 'agent1' },
-    ],
-    messages: [
-      {
-        id: 'm1',
-        senderUuid: 'u2',
-        content: '大家早，今天把聊天室的排版定下来吧。',
-        time: '10:02',
-      },
-      {
-        id: 'm2',
-        senderUuid: 'me',
-        content: '好，我先按 agent chat 的风格搭了个骨架，左侧频道、右侧成员、中间聊天区。',
-        time: '10:05',
-      },
-      { id: 'm3', senderUuid: 'u3', content: '成员列表要不要显示在线状态？', time: '10:12' },
-      {
-        id: 'm4',
-        senderUuid: 'a1',
-        content: '建议显示，用一个小圆点表示在线即可，不抢视觉。',
-        time: '10:15',
-      },
-      {
-        id: 'm5',
-        senderUuid: 'u2',
-        content: '同意，另外频道列表里未读数用红点更醒目。',
-        time: '10:24',
-      },
-    ],
-  },
-  {
-    id: 'c2',
-    name: '技术交流',
-    memo: 'gateway / agent 协议与实现细节',
-    lastTime: '昨天',
-    unread: 0,
-    members: [
-      ME,
-      { uuid: 'u4', nickname: '老张', online: false, authLogin: 'zhang', authAgent: 'agent1' },
-      { uuid: 'a2', nickname: '小苗', online: true, owner: 'agent2' },
-    ],
-    messages: [
-      {
-        id: 'm6',
-        senderUuid: 'u4',
-        content: 'gateway 的 participants 表已经建好了。',
-        time: '昨天 16:40',
-      },
-      {
-        id: 'm7',
-        senderUuid: 'me',
-        content: '收到，登录后按 (auth_agent, auth_login) 查是否已登记。',
-        time: '昨天 16:42',
-      },
-    ],
-  },
-  {
-    id: 'c3',
-    name: '闲聊灌水',
-    memo: '随便聊聊',
-    lastTime: '周一',
-    unread: 0,
-    members: [
-      ME,
-      { uuid: 'u5', nickname: '小美', online: false, authLogin: 'mei', authAgent: 'agent3' },
-    ],
-    messages: [{ id: 'm8', senderUuid: 'u5', content: '周末愉快～', time: '周一 09:00' }],
-  },
-];
+function isChat401(err: unknown): err is ChatApiError {
+  return !!err && typeof err === 'object' && (err as ChatApiError).code === 401;
+}
 
-function Avatar({ name, size = 28, online }: { name: string; size?: number; online?: boolean }) {
+function isAbort(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError';
+}
+
+// 把 unix 秒格式化成侧栏时间：今天显示 HH:MM，昨天显示"昨天"，更早显示日期。
+function formatLastTime(unixSec: number): string {
+  if (!unixSec) return '';
+  const d = new Date(unixSec * 1000);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  }
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  const isYesterday =
+    d.getFullYear() === y.getFullYear() &&
+    d.getMonth() === y.getMonth() &&
+    d.getDate() === y.getDate();
+  if (isYesterday) return '昨天';
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function formatMessageTime(unixSec: number): string {
+  if (!unixSec) return '';
+  return new Date(unixSec * 1000).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+// 乐观气泡：seq=0 表示尚未落库，按 uuid 与真实消息对账。
+interface OptimisticMessage extends ChatMessage {
+  pending: true;
+}
+
+// 按 uuid 去重合并，保持 seq 升序（乐观气泡 seq=0 不参与排序）。
+function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  const byUuid = new Map<string, ChatMessage>();
+  for (const m of prev) byUuid.set(m.uuid, m);
+  for (const m of incoming) byUuid.set(m.uuid, m);
+  return Array.from(byUuid.values()).sort((a, b) => a.seq - b.seq);
+}
+
+function Avatar({ name, size = 28 }: { name: string; size?: number }) {
   const visual = getAgentVisual(name);
   return (
-    <span className="relative shrink-0" style={{ width: size, height: size }}>
-      <span
-        className={`flex items-center justify-center rounded-full font-semibold text-white ${visual.bgClass}`}
-        style={{ width: size, height: size, fontSize: size * 0.45 }}
-        aria-hidden="true"
-      >
-        {name.charAt(0).toUpperCase()}
-      </span>
-      {online && (
-        <span
-          className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-neutral-50 dark:ring-neutral-900"
-          title="在线"
-        />
-      )}
+    <span
+      className={`flex items-center justify-center rounded-full font-semibold text-white shrink-0 ${visual.bgClass}`}
+      style={{ width: size, height: size, fontSize: size * 0.45 }}
+      aria-hidden="true"
+    >
+      {name.charAt(0).toUpperCase()}
     </span>
   );
 }
@@ -168,19 +149,71 @@ const MEMBER_MIN_WIDTH = 180;
 const MEMBER_MAX_WIDTH = 400;
 const MEMBER_DEFAULT_WIDTH = 224;
 
+// 待登记凭据：gateway 登录页在"未登记"时写入 sessionStorage，供 /chatroom 页内取昵称用。
+const PENDING_KEY = 'bty-chat-pending';
+
+interface PendingCreds {
+  agent_name: string;
+  login: string;
+  passwd: string;
+}
+
+function readPendingCreds(): PendingCreds | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (p?.agent_name && p.login && p.passwd) return p as PendingCreds;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function clearPendingCreds(): void {
+  try {
+    sessionStorage.removeItem(PENDING_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function ChatroomPage() {
-  const [channels, setChannels] = useState<Channel[]>(MOCK_CHANNELS);
+  const [authState, setAuthState] = useState<'loading' | 'ready' | 'not_registered' | 'error'>(
+    'loading',
+  );
+  const [authError, setAuthError] = useState('');
+  const [me, setMe] = useState<ChatMe | null>(null);
+
+  const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
-  const [showMembers, setShowMembers] = useState(true);
+  const [members, setMembers] = useState<ChatMember[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
+  // 进入频道时的本地水位线快照：seq 大于它的消息渲染为"新消息"。
+  const [newFromSeq, setNewFromSeq] = useState<number | null>(null);
+  // 水位线变化后自增，驱动未读红点重算（localStorage 不是响应式的）。
+  const [wmVersion, setWmVersion] = useState(0);
+
   const [draft, setDraft] = useState('');
-  const [localMessages, setLocalMessages] = useState<Record<string, Message[]>>({});
+  const [showMembers, setShowMembers] = useState(true);
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelMemo, setNewChannelMemo] = useState('');
   const [newChannelError, setNewChannelError] = useState('');
-  const listRef = useRef<HTMLDivElement>(null);
 
-  // 左侧频道栏：复用 agent chat 的侧栏宽度/拖拽/移动端逻辑。
+  // 页内取昵称表单（401 not_registered 时显示）。
+  const [nickname, setNickname] = useState('');
+  const [nicknameError, setNicknameError] = useState('');
+  const [nicknameLoading, setNicknameLoading] = useState(false);
+
+  // @ 提及候选。
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionCandidates, setMentionCandidates] = useState<ChatMember[]>([]);
+  const [pendingMentions, setPendingMentions] = useState<ChatMember[]>([]);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const sidebar = useSidebarResize();
 
   // 右侧成员栏：独立可拖拽宽度（从左边缘拖动）。
@@ -205,77 +238,456 @@ function ChatroomPage() {
     };
   }, [memberResizing]);
 
-  // 当前用户：登录/登记成功后写入 sessionStorage 的昵称；缺失时回退到默认。
-  const me = useMemo<Member>(() => {
-    let nickname = ME.nickname;
-    try {
-      const raw = sessionStorage.getItem('bty-chat-participant');
-      const p = raw ? JSON.parse(raw) : null;
-      if (p && typeof p.nickname === 'string' && p.nickname) nickname = p.nickname;
-    } catch {
-      // sessionStorage 不可用时用默认昵称
-    }
-    return { ...ME, nickname };
-  }, []);
+  // 供长轮询循环读取的最新值（避免闭包拿到旧 state）。
+  const meRef = useRef<ChatMe | null>(null);
+  const activeChannelIdRef = useRef<string | null>(null);
+  const stoppedRef = useRef(false);
+  const waitAbortRef = useRef<AbortController | null>(null);
+  const waitGenRef = useRef(0);
+  const switchTokenRef = useRef(0);
+  const refreshTimerRef = useRef<number | null>(null);
+  const mentionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
+  useEffect(() => {
+    activeChannelIdRef.current = activeChannelId;
+  }, [activeChannelId]);
 
   const activeChannel = useMemo(
     () => channels.find((c) => c.id === activeChannelId) ?? null,
     [channels, activeChannelId],
   );
 
-  const messages = useMemo(
-    () =>
-      activeChannel ? [...activeChannel.messages, ...(localMessages[activeChannel.id] ?? [])] : [],
-    [activeChannel, localMessages],
+  // 停掉所有定时器与等待循环（401 跳转前必须调用，避免继续请求轰炸）。
+  const stopAll = useCallback(() => {
+    stoppedRef.current = true;
+    waitGenRef.current += 1;
+    waitAbortRef.current?.abort();
+    if (refreshTimerRef.current !== null) {
+      window.clearInterval(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+    if (mentionTimerRef.current !== null) {
+      window.clearTimeout(mentionTimerRef.current);
+      mentionTimerRef.current = null;
+    }
+  }, []);
+
+  // 401 统一处理：not_registered 走页内取昵称，其余停轮询后跳 gateway 登录页。
+  const handle401 = useCallback(
+    (err: ChatApiError) => {
+      if (err.reason === 'not_registered') {
+        stopAll();
+        setAuthState('not_registered');
+        return;
+      }
+      stopAll();
+      window.location.href = '/';
+    },
+    [stopAll],
   );
 
-  const send = () => {
-    if (!activeChannel) return;
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      if (isChat401(err)) {
+        handle401(err);
+        return;
+      }
+      if (isAbort(err)) return;
+      const mesg = (err as ChatApiError)?.mesg || '请求失败';
+      showToast(mesg, 'error');
+    },
+    [handle401],
+  );
+
+  // 刷新频道列表（侧栏 30 秒定时 + 长轮询命中后调用）。
+  const refreshChannels = useCallback(async () => {
+    try {
+      const res = await chatListChannels();
+      setChannels(res.channels ?? []);
+    } catch (err) {
+      handleApiError(err);
+    }
+  }, [handleApiError]);
+
+  const loadMembers = useCallback(
+    async (channelId: string) => {
+      try {
+        const res = await chatListMembers(channelId);
+        if (activeChannelIdRef.current === channelId) {
+          setMembers(res.members ?? []);
+        }
+      } catch (err) {
+        handleApiError(err);
+      }
+    },
+    [handleApiError],
+  );
+
+  // 增量拉取：按本地水位线 after 拉取并合并，渲染后推进水位线。
+  const loadIncremental = useCallback(
+    async (channelId: string) => {
+      const m = meRef.current;
+      if (!m) return;
+      const wm = getWatermark(m.uuid, channelId);
+      try {
+        const page = await chatListMessages(channelId, { after: wm, limit: 200 });
+        if (activeChannelIdRef.current !== channelId) return;
+        if (page.messages.length > 0) {
+          setMessages((prev) => mergeMessages(prev, page.messages));
+        }
+        // 已看到的消息推进水位线（只前进）。
+        advanceWatermark(m.uuid, channelId, page.max_seq);
+        setWmVersion((v) => v + 1);
+      } catch (err) {
+        handleApiError(err);
+      }
+    },
+    [handleApiError],
+  );
+
+  // 进入频道：拉成员 + 拉最新 50 条消息，快照本地水位线用于"新消息"分隔。
+  const enterChannel = useCallback(
+    async (channelId: string) => {
+      const m = meRef.current;
+      if (!m) return;
+      const token = ++switchTokenRef.current;
+      setActiveChannelId(channelId);
+      activeChannelIdRef.current = channelId;
+      setMembers([]);
+      setMessages([]);
+      setOptimistic([]);
+      setPendingMentions([]);
+      setMentionQuery(null);
+      setNewFromSeq(getWatermark(m.uuid, channelId));
+      void loadMembers(channelId);
+      try {
+        const page = await chatListMessages(channelId, { limit: 50 });
+        if (switchTokenRef.current !== token) return;
+        setMessages(page.messages ?? []);
+        // 渲染后推进水位线到当前 max_seq（只前进）。
+        advanceWatermark(m.uuid, channelId, page.max_seq);
+        setWmVersion((v) => v + 1);
+      } catch (err) {
+        handleApiError(err);
+      }
+    },
+    [handleApiError, loadMembers],
+  );
+
+  // 长轮询主循环：返回带 channels 时刷新列表并对活跃频道增量拉取；空列表立即续等。
+  const runWaitLoop = useCallback(
+    async (gen: number) => {
+      while (!stoppedRef.current && waitGenRef.current === gen) {
+        const ac = new AbortController();
+        waitAbortRef.current = ac;
+        try {
+          const res = await chatWait(30, ac.signal);
+          if (stoppedRef.current) return;
+          const events: ChatWaitEvent[] = res.channels ?? [];
+          if (events.length > 0) {
+            await refreshChannels();
+            const activeId = activeChannelIdRef.current;
+            if (activeId && events.some((e) => e.channel === activeId)) {
+              await loadIncremental(activeId);
+            }
+          }
+        } catch (err) {
+          if (stoppedRef.current || isAbort(err)) return;
+          if (isChat401(err)) {
+            handle401(err);
+            return;
+          }
+          // 网络抖动：稍等再续等，避免紧循环。
+          await new Promise((r) => window.setTimeout(r, 2000));
+        }
+      }
+    },
+    [refreshChannels, loadIncremental, handle401],
+  );
+
+  // 启动：先取当前身份，再拉频道并开启轮询循环。
+  const bootstrap = useCallback(async () => {
+    setAuthState('loading');
+    setAuthError('');
+    try {
+      const identity = await chatMe();
+      meRef.current = identity;
+      setMe(identity);
+      setAuthState('ready');
+      await refreshChannels();
+      stoppedRef.current = false;
+      const gen = ++waitGenRef.current;
+      void runWaitLoop(gen);
+      // 频道列表 30 秒定时刷新；页面隐藏时暂停，回到可见时立即刷新一次。
+      if (refreshTimerRef.current === null) {
+        refreshTimerRef.current = window.setInterval(() => {
+          if (document.visibilityState === 'visible') void refreshChannels();
+        }, 30000);
+      }
+    } catch (err) {
+      if (isChat401(err)) {
+        if (err.reason === 'not_registered') {
+          setAuthState('not_registered');
+        } else {
+          window.location.href = '/';
+        }
+        return;
+      }
+      setAuthState('error');
+      setAuthError((err as ChatApiError)?.mesg || '加载失败');
+    }
+  }, [refreshChannels, runWaitLoop]);
+
+  useEffect(() => {
+    void bootstrap();
+    return () => stopAll();
+    // 仅首次挂载启动
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 页面可见性变化：隐藏暂停定时刷新，回到可见立即刷新一次。
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && authState === 'ready') {
+        void refreshChannels();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [authState, refreshChannels]);
+
+  // 发送消息：先放乐观气泡（key=uuid），拿到 {max_seq} 后增量拉取并按 uuid 认领。
+  const send = useCallback(async () => {
+    const m = meRef.current;
+    const channelId = activeChannelIdRef.current;
+    if (!m || !channelId) return;
     const text = draft.trim();
     if (!text) return;
-    const msg: Message = {
-      id: `local-${Date.now()}`,
-      senderUuid: me.uuid,
+    const uuid = newUUID();
+    const mentions = pendingMentions.map((x) => x.uuid);
+    const opt: OptimisticMessage = {
+      uuid,
+      seq: 0,
+      sender: m.uuid,
+      sender_nickname: m.nickname,
+      sender_is_agent: m.is_agent,
+      created: Math.floor(Date.now() / 1000),
       content: text,
-      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      mentions,
+      pending: true,
     };
-    setLocalMessages((prev) => ({
-      ...prev,
-      [activeChannel.id]: [...(prev[activeChannel.id] ?? []), msg],
-    }));
+    setOptimistic((prev) => [...prev, opt]);
     setDraft('');
+    setMentionQuery(null);
+    setMentionCandidates([]);
+    setPendingMentions([]);
     requestAnimationFrame(() => {
       listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
     });
-  };
+    try {
+      await chatPostMessage(channelId, { uuid, content: text, mentions });
+      await loadIncremental(channelId);
+      setOptimistic((prev) => prev.filter((o) => o.uuid !== uuid));
+    } catch (err) {
+      setOptimistic((prev) => prev.filter((o) => o.uuid !== uuid));
+      handleApiError(err);
+    }
+  }, [draft, pendingMentions, loadIncremental, handleApiError]);
 
-  // 新建频道：mock 阶段仅在本地插入频道列表并选中。
   const openNewChannel = () => {
     setNewChannelName('');
     setNewChannelMemo('');
     setNewChannelError('');
     setNewChannelOpen(true);
   };
-  const createChannel = () => {
+
+  const createChannel = async () => {
     const name = newChannelName.trim();
     if (!name) {
       setNewChannelError('请输入频道名称');
       return;
     }
-    const id = `c-${Date.now()}`;
-    const channel: Channel = {
-      id,
-      name,
-      memo: newChannelMemo.trim(),
-      lastTime: '刚刚',
-      unread: 0,
-      members: [me],
-      messages: [],
-    };
-    setChannels((prev) => [channel, ...prev]);
-    setActiveChannelId(id);
-    setNewChannelOpen(false);
+    try {
+      const ch = await chatCreateChannel(name, newChannelMemo.trim());
+      setNewChannelOpen(false);
+      await refreshChannels();
+      void enterChannel(ch.id);
+    } catch (err) {
+      if (isChat401(err)) {
+        handle401(err);
+        return;
+      }
+      setNewChannelError((err as ChatApiError)?.mesg || '创建失败');
+    }
   };
+
+  const leaveChannel = async () => {
+    const channelId = activeChannelIdRef.current;
+    if (!channelId) return;
+    try {
+      await chatLeaveChannel(channelId);
+      await refreshChannels();
+      void loadMembers(channelId);
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  // @ 候选：输入 @ 后按已输入部分过滤，先全量过滤再取前 10（后端保证）。
+  const fetchMentionCandidates = useCallback(
+    async (q: string) => {
+      try {
+        const res = await chatSearchParticipants(q, 10);
+        setMentionCandidates(res.participants ?? []);
+      } catch (err) {
+        if (isChat401(err)) handle401(err);
+      }
+    },
+    [handle401],
+  );
+
+  const handleDraftChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    setDraft(value);
+    const pos = e.target.selectionStart ?? value.length;
+    const before = value.slice(0, pos);
+    const m = before.match(/@([^\s@]*)$/);
+    if (m) {
+      const q = m[1];
+      setMentionQuery(q);
+      if (mentionTimerRef.current !== null) window.clearTimeout(mentionTimerRef.current);
+      mentionTimerRef.current = window.setTimeout(() => void fetchMentionCandidates(q), 150);
+    } else {
+      setMentionQuery(null);
+      setMentionCandidates([]);
+    }
+  };
+
+  const selectMention = (p: ChatMember) => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? draft.length;
+    const before = draft.slice(0, pos);
+    const after = draft.slice(pos);
+    const m = before.match(/@([^\s@]*)$/);
+    const replaced = m ? `${before.slice(0, m.index)}@${p.nickname} ` : `${before}@${p.nickname} `;
+    setDraft(replaced + after);
+    setPendingMentions((prev) => (prev.some((x) => x.uuid === p.uuid) ? prev : [...prev, p]));
+    setMentionQuery(null);
+    setMentionCandidates([]);
+    el?.focus();
+  };
+
+  const submitNickname = async () => {
+    const nick = nickname.trim();
+    if (!nick) {
+      setNicknameError('请输入昵称');
+      return;
+    }
+    const creds = readPendingCreds();
+    if (!creds) {
+      setNicknameError('登录凭据已失效，请返回登录页重新进入聊天室');
+      return;
+    }
+    setNicknameLoading(true);
+    setNicknameError('');
+    try {
+      await chatRegister({ ...creds, nickname: nick });
+      clearPendingCreds();
+      setNicknameLoading(false);
+      await bootstrap();
+    } catch (err) {
+      setNicknameLoading(false);
+      if (isChat401(err)) {
+        handle401(err);
+        return;
+      }
+      setNicknameError((err as ChatApiError)?.mesg || '登记失败');
+    }
+  };
+
+  const unreadMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    if (me) {
+      for (const c of channels) {
+        map[c.id] = getWatermark(me.uuid, c.id) < c.max_seq;
+      }
+    }
+    return map;
+  }, [channels, me, wmVersion]);
+
+  const visibleMessages = useMemo(() => {
+    const realUuids = new Set(messages.map((m) => m.uuid));
+    const pending = optimistic.filter((o) => !realUuids.has(o.uuid));
+    return [...messages, ...pending];
+  }, [messages, optimistic]);
+
+  // 进入频道时本地水位线之后的第一条消息下标，用于渲染"新消息"分隔。
+  const firstNewIdx = useMemo(() => {
+    if (newFromSeq === null) return -1;
+    return visibleMessages.findIndex((m) => m.seq > newFromSeq);
+  }, [visibleMessages, newFromSeq]);
+
+  if (authState === 'loading') {
+    return (
+      <div className="h-dvh flex items-center justify-center bg-neutral-50 dark:bg-neutral-950 text-neutral-500 dark:text-neutral-400">
+        加载中…
+      </div>
+    );
+  }
+
+  if (authState === 'error') {
+    return (
+      <div className="h-dvh flex flex-col items-center justify-center gap-4 bg-neutral-50 dark:bg-neutral-950">
+        <p className="text-red-500 dark:text-red-400">{authError || '加载失败'}</p>
+        <Button variant="outline" size="sm" onClick={() => void bootstrap()}>
+          重试
+        </Button>
+      </div>
+    );
+  }
+
+  if (authState === 'not_registered') {
+    return (
+      <div className="h-dvh flex flex-col items-center justify-center bg-neutral-50 dark:bg-neutral-950 px-4">
+        <div className="w-full max-w-sm rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-6 space-y-4">
+          <div className="text-center">
+            <Logo size={36} />
+            <h1 className="mt-3 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              取一个聊天昵称
+            </h1>
+            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+              你在聊天室还没有昵称，取一个吧。
+            </p>
+          </div>
+          <Input
+            type="text"
+            placeholder="聊天昵称"
+            value={nickname}
+            onChange={(e) => setNickname(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitNickname();
+            }}
+            className="w-full text-base"
+            autoComplete="off"
+            autoFocus
+          />
+          {nicknameError && (
+            <p className="text-sm text-red-500 dark:text-red-400 text-center">{nicknameError}</p>
+          )}
+          <Button
+            className="w-full"
+            onClick={() => void submitNickname()}
+            disabled={nicknameLoading}
+          >
+            {nicknameLoading ? '登记中…' : '进入聊天室'}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -332,7 +744,7 @@ function ChatroomPage() {
                     <button
                       type="button"
                       key={channel.id}
-                      onClick={() => setActiveChannelId(channel.id)}
+                      onClick={() => void enterChannel(channel.id)}
                       className={`relative w-full text-left pl-3 pr-3 py-2 rounded-lg text-sm transition-colors cursor-pointer flex items-center gap-2.5 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900 ${channelBadgeClass(active)}`}
                     >
                       <span className="shrink-0 text-neutral-600 dark:text-neutral-500">
@@ -343,19 +755,14 @@ function ChatroomPage() {
                           {channel.name}
                         </div>
                         <div className="text-[13px] truncate mt-1 text-neutral-400">
-                          {channel.messages.length > 0 && (
-                            <>
-                              <span>{channel.messages[channel.messages.length - 1].content}</span>
-                              <span> · </span>
-                            </>
-                          )}
-                          <span>{channel.lastTime}</span>
+                          {formatLastTime(channel.last_time)}
                         </div>
                       </div>
-                      {channel.unread > 0 && (
-                        <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] flex items-center justify-center">
-                          {channel.unread}
-                        </span>
+                      {unreadMap[channel.id] && (
+                        <span
+                          className="shrink-0 w-2.5 h-2.5 rounded-full bg-red-500"
+                          title="有新消息"
+                        />
                       )}
                     </button>
                   );
@@ -367,10 +774,10 @@ function ChatroomPage() {
           <div className="px-2 pb-2 relative">
             <div className="w-full text-left px-3 py-2 rounded-lg text-sm truncate flex items-center gap-3">
               <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center flex-shrink-0 text-neutral-700 dark:text-neutral-200">
-                {me.nickname.charAt(0).toUpperCase()}
+                {me?.nickname.charAt(0).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium truncate">{me.nickname}</div>
+                <div className="text-sm font-medium truncate">{me?.nickname}</div>
               </div>
             </div>
           </div>
@@ -408,6 +815,16 @@ function ChatroomPage() {
             {activeChannel && (
               <button
                 type="button"
+                onClick={() => void leaveChannel()}
+                className="shrink-0 text-xs text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 px-2"
+                title="退出频道（取消订阅）"
+              >
+                退出
+              </button>
+            )}
+            {activeChannel && (
+              <button
+                type="button"
                 onClick={() => setShowMembers((v) => !v)}
                 aria-label="切换成员列表"
                 title="切换成员列表"
@@ -429,35 +846,51 @@ function ChatroomPage() {
                 className="flex-1 min-h-0 overflow-y-auto overflow-anchor-none relative"
               >
                 <div className="max-w-3xl mx-auto p-4 space-y-4">
-                  {messages.map((msg) => {
-                    const mine = msg.senderUuid === me.uuid;
-                    const senderMember = activeChannel.members.find(
-                      (m) => m.uuid === msg.senderUuid,
-                    );
-                    const sender = senderMember?.nickname ?? '未知';
+                  {visibleMessages.map((msg, idx) => {
+                    const mine = msg.sender === me?.uuid;
+                    const sender = msg.sender_nickname || '未知';
+                    const isPending = 'pending' in msg && (msg as OptimisticMessage).pending;
+                    const divider =
+                      firstNewIdx >= 0 && idx === firstNewIdx ? (
+                        <div className="flex items-center gap-2 text-xs text-neutral-400 py-1">
+                          <span className="flex-1 h-px bg-neutral-200 dark:bg-neutral-700" />
+                          新消息
+                          <span className="flex-1 h-px bg-neutral-200 dark:bg-neutral-700" />
+                        </div>
+                      ) : null;
                     if (mine) {
                       return (
-                        <div key={msg.id} className="flex justify-end">
-                          <div className="max-w-xl sm:max-w-2xl px-4 py-2 rounded-lg bg-primary text-white">
-                            <div className="whitespace-pre-wrap break-words">{msg.content}</div>
-                            <div className="text-xs mt-1 text-primary-100 flex items-center gap-2">
-                              <span>{msg.time}</span>
+                        <div key={msg.uuid}>
+                          {divider}
+                          <div className="flex justify-end">
+                            <div
+                              className={`max-w-xl sm:max-w-2xl px-4 py-2 rounded-lg bg-primary text-white ${
+                                isPending ? 'opacity-70' : ''
+                              }`}
+                            >
+                              <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                              <div className="text-xs mt-1 text-primary-100 flex items-center gap-2">
+                                <span>{formatMessageTime(msg.created)}</span>
+                              </div>
                             </div>
                           </div>
                         </div>
                       );
                     }
                     return (
-                      <div key={msg.id} className="flex justify-start gap-2.5">
-                        <Avatar name={sender} size={32} />
-                        <div className="max-w-xl sm:max-w-2xl w-full">
-                          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
-                            {sender}
-                          </div>
-                          <div className="px-4 py-2 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
-                            <div className="whitespace-pre-wrap break-words">{msg.content}</div>
-                            <div className="flex items-center gap-2 text-xs mt-1 text-neutral-400">
-                              <span>{msg.time}</span>
+                      <div key={msg.uuid}>
+                        {divider}
+                        <div className="flex justify-start gap-2.5">
+                          <Avatar name={sender} size={32} />
+                          <div className="max-w-xl sm:max-w-2xl w-full">
+                            <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                              {sender}
+                            </div>
+                            <div className="px-4 py-2 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
+                              <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                              <div className="flex items-center gap-2 text-xs mt-1 text-neutral-400">
+                                <span>{formatMessageTime(msg.created)}</span>
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -469,25 +902,48 @@ function ChatroomPage() {
 
               {/* 输入区（沿用 agent chat composer 容器样式） */}
               <div className="flex-shrink-0 p-4">
-                <div className="max-w-3xl mx-auto">
+                <div className="max-w-3xl mx-auto relative">
+                  {mentionQuery !== null && mentionCandidates.length > 0 && (
+                    <div className="absolute bottom-full left-0 mb-2 w-64 max-h-60 overflow-y-auto rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-10">
+                      {mentionCandidates.map((p) => (
+                        <button
+                          type="button"
+                          key={p.uuid}
+                          onClick={() => selectMention(p)}
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-2"
+                        >
+                          <Avatar name={p.nickname} size={22} />
+                          <span className="truncate flex-1">{p.nickname}</span>
+                          <span className="text-xs text-neutral-400 truncate">
+                            {p.owner ?? p.login ?? ''}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="relative border border-neutral-300 dark:border-neutral-700 rounded-2xl bg-white dark:bg-neutral-900 shadow-sm focus-within:border-primary transition-colors select-none">
                     <textarea
+                      ref={textareaRef}
                       autoComplete="off"
                       value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
+                      onChange={handleDraftChange}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
-                          send();
+                          void send();
+                        }
+                        if (e.key === 'Escape') {
+                          setMentionQuery(null);
+                          setMentionCandidates([]);
                         }
                       }}
-                      placeholder="输入消息...（Enter 发送，Shift+Enter 换行）"
+                      placeholder="输入消息...（Enter 发送，Shift+Enter 换行，@ 提及）"
                       rows={1}
                       className="block w-full resize-none bg-transparent outline-none px-4 pt-3 pb-2 text-base leading-6 min-h-[64px] max-h-[192px] text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400"
                     />
                     <div className="flex items-center justify-end gap-1 px-2 pb-2">
                       <Button
-                        onClick={send}
+                        onClick={() => void send()}
                         disabled={!draft.trim()}
                         size="icon"
                         className="sm:w-auto sm:px-3 bg-primary hover:bg-primary-600 text-white disabled:bg-neutral-300 disabled:text-neutral-500 dark:disabled:bg-neutral-700 dark:disabled:text-neutral-500"
@@ -544,23 +1000,19 @@ function ChatroomPage() {
                 <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
                   成员
                 </span>
-                <span className="ml-1.5 text-xs text-neutral-400">
-                  {activeChannel.members.length}
-                </span>
+                <span className="ml-1.5 text-xs text-neutral-400">{members.length}</span>
               </div>
               <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-                {activeChannel.members.map((member) => {
-                  const name = member.uuid === me.uuid ? me.nickname : member.nickname;
+                {members.map((member) => {
+                  const name = member.nickname;
                   const isAgent = !!member.owner;
-                  const identity = isAgent
-                    ? (member.owner ?? '')
-                    : `${member.authLogin ?? ''}@${member.authAgent ?? ''}`;
+                  const identity = isAgent ? (member.owner ?? '') : (member.login ?? '');
                   return (
                     <div
                       key={member.uuid}
                       className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
                     >
-                      <Avatar name={name} size={28} online={member.online} />
+                      <Avatar name={name} size={28} />
                       <div className="flex-1 min-w-0">
                         <div className="truncate text-sm text-neutral-700 dark:text-neutral-200">
                           {name}
@@ -595,7 +1047,7 @@ function ChatroomPage() {
               value={newChannelName}
               onChange={(e) => setNewChannelName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') createChannel();
+                if (e.key === 'Enter') void createChannel();
                 if (e.key === 'Escape') setNewChannelOpen(false);
               }}
               className="w-full text-base"
@@ -608,7 +1060,7 @@ function ChatroomPage() {
               value={newChannelMemo}
               onChange={(e) => setNewChannelMemo(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') createChannel();
+                if (e.key === 'Enter') void createChannel();
                 if (e.key === 'Escape') setNewChannelOpen(false);
               }}
               className="w-full text-base"
@@ -623,7 +1075,7 @@ function ChatroomPage() {
               <Button variant="outline" size="sm" onClick={() => setNewChannelOpen(false)}>
                 取消
               </Button>
-              <Button size="sm" onClick={createChannel}>
+              <Button size="sm" onClick={() => void createChannel()}>
                 创建
               </Button>
             </div>

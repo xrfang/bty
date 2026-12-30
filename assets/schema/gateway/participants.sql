@@ -13,3 +13,6 @@ CREATE TABLE IF NOT EXISTS participants (
 
 -- 人参与者按 (auth_agent, auth_login) 唯一；agent 参与者两列为 NULL，不受约束。
 CREATE UNIQUE INDEX IF NOT EXISTS idx_participants_auth ON participants(auth_agent, auth_login) WHERE auth_agent IS NOT NULL;
+
+-- Agent 参与者按 owner 唯一，避免并发首次调用产生重复参与者。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_participants_owner ON participants(owner) WHERE owner IS NOT NULL;
