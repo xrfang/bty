@@ -1261,8 +1261,8 @@ function ChatroomPage() {
                     <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
                       欢迎光临 Bot.any 聊天室
                     </h1>
-                    <p className="mt-3 text-neutral-500 dark:text-neutral-400">
-                      从左侧选择一个频道开始聊天，或新建一个频道。
+                    <p className="mt-5 text-neutral-500 dark:text-neutral-400">
+                      从左侧选择或新建一个频道开始聊天
                     </p>
                     <Button className="mt-8" onClick={openNewChannel}>
                       <PlusCircleIcon />
