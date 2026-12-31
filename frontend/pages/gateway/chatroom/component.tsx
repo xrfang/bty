@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BoxArrowRightIcon,
   DoorOpenIcon,
+  GlobeIcon,
   Logo,
   PaperPlaneIcon,
   PersonIcon,
@@ -16,7 +17,6 @@ import { CONTROL_ICON } from '@/components/ui/control';
 import { Input } from '@/components/ui/input';
 import { showToast } from '@/components/ui/toast';
 import { useClickOutside } from '@/hooks/use-click-outside';
-import { getAgentVisual } from '@/lib/agent-identity';
 import {
   type ChatApiError,
   type ChatChannel,
@@ -130,11 +130,32 @@ function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
   return Array.from(byUuid.values()).sort((a, b) => a.seq - b.seq);
 }
 
-function Avatar({ name, size = 28 }: { name: string; size?: number }) {
-  const visual = getAgentVisual(name);
+// 成员头像配色：按身份分四类（自己 / 人 / 内部 agent / 外部 agent），不再按昵称哈希。
+type AvatarKind = 'self' | 'human' | 'internal-agent' | 'external-agent';
+
+const AVATAR_KIND_CLASS: Record<AvatarKind, string> = {
+  self: 'bg-teal-600 dark:bg-teal-500',
+  human: 'bg-blue-600 dark:bg-blue-500',
+  'internal-agent': 'bg-amber-600 dark:bg-amber-500',
+  'external-agent': 'bg-violet-600 dark:bg-violet-500',
+};
+
+// 由成员身份推导头像类别：自己优先，其次人 / 内部 agent / 外部 agent。
+function avatarKind(
+  uuid: string,
+  isAgent: boolean,
+  external: boolean,
+  meUuid?: string,
+): AvatarKind {
+  if (uuid === meUuid) return 'self';
+  if (!isAgent) return 'human';
+  return external ? 'external-agent' : 'internal-agent';
+}
+
+function Avatar({ name, size = 28, kind }: { name: string; size?: number; kind: AvatarKind }) {
   return (
     <span
-      className={`flex items-center justify-center rounded-full font-semibold text-white shrink-0 ${visual.bgClass}`}
+      className={`flex items-center justify-center rounded-full font-semibold text-white shrink-0 ${AVATAR_KIND_CLASS[kind]}`}
       style={{ width: size, height: size, fontSize: size * 0.45 }}
       aria-hidden="true"
     >
@@ -249,6 +270,7 @@ function ChatroomPage() {
   const [channels, setChannels] = useState<ChatChannel[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [members, setMembers] = useState<ChatMember[]>([]);
+  const memberByUuid = useMemo(() => new Map(members.map((m) => [m.uuid, m])), [members]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
   // 进入频道时的本地水位线快照：seq 大于它的消息渲染为"新消息"。
@@ -803,6 +825,7 @@ function ChatroomPage() {
         {members.map((member) => {
           const name = member.nickname;
           const isAgent = !!member.owner;
+          const kind = avatarKind(member.uuid, isAgent, member.external, me?.uuid);
           const identity = isAgent
             ? (member.owner ?? '')
             : member.login
@@ -822,14 +845,18 @@ function ChatroomPage() {
               }}
               className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-default disabled:hover:bg-transparent"
             >
-              <Avatar name={name} size={28} />
+              <Avatar name={name} size={28} kind={kind} />
               <div className="flex-1 min-w-0">
                 <div className="truncate text-sm text-neutral-700 dark:text-neutral-200">
                   {name}
                 </div>
                 <div className="flex items-center gap-1 truncate text-xs text-neutral-400">
                   {isAgent ? (
-                    <RobotIcon size={12} className="shrink-0" />
+                    member.external ? (
+                      <GlobeIcon size={12} className="shrink-0" />
+                    ) : (
+                      <RobotIcon size={12} className="shrink-0" />
+                    )
                   ) : (
                     <PersonIcon size={12} className="shrink-0" />
                   )}
@@ -1087,6 +1114,12 @@ function ChatroomPage() {
                   {visibleMessages.map((msg, idx) => {
                     const mine = msg.sender === me?.uuid;
                     const sender = msg.sender_nickname || '未知';
+                    const kind = avatarKind(
+                      msg.sender,
+                      msg.sender_is_agent,
+                      memberByUuid.get(msg.sender)?.external ?? false,
+                      me?.uuid,
+                    );
                     const isPending = 'pending' in msg && (msg as OptimisticMessage).pending;
                     const divider =
                       firstNewIdx >= 0 && idx === firstNewIdx ? (
@@ -1119,7 +1152,7 @@ function ChatroomPage() {
                       <div key={msg.uuid}>
                         {divider}
                         <div className="flex justify-start gap-2.5">
-                          <Avatar name={sender} size={32} />
+                          <Avatar name={sender} size={32} kind={kind} />
                           <div className="max-w-xl sm:max-w-2xl w-full">
                             <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
                               {sender}
@@ -1150,7 +1183,11 @@ function ChatroomPage() {
                           onClick={() => selectMention(p)}
                           className="w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-2"
                         >
-                          <Avatar name={p.nickname} size={22} />
+                          <Avatar
+                            name={p.nickname}
+                            size={22}
+                            kind={avatarKind(p.uuid, !!p.owner, p.external, me?.uuid)}
+                          />
                           <span className="truncate flex-1">{p.nickname}</span>
                           <span className="text-xs text-neutral-400 truncate">
                             {p.owner
