@@ -152,10 +152,20 @@ function avatarKind(
   return external ? 'external-agent' : 'internal-agent';
 }
 
-function Avatar({ name, size = 28, kind }: { name: string; size?: number; kind: AvatarKind }) {
+function Avatar({
+  name,
+  size = 28,
+  kind,
+  className = '',
+}: {
+  name: string;
+  size?: number;
+  kind: AvatarKind;
+  className?: string;
+}) {
   return (
     <span
-      className={`flex items-center justify-center rounded-full font-semibold text-white shrink-0 ${AVATAR_KIND_CLASS[kind]}`}
+      className={`flex items-center justify-center rounded-full font-semibold text-white shrink-0 ${AVATAR_KIND_CLASS[kind]} ${className}`}
       style={{ width: size, height: size, fontSize: size * 0.45 }}
       aria-hidden="true"
     >
@@ -843,22 +853,27 @@ function ChatroomPage() {
                 selectMention(member);
                 if (sidebar.isMobile) setShowMembers(false);
               }}
-              className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-default disabled:hover:bg-transparent"
+              className="w-full text-left flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:cursor-default disabled:hover:bg-transparent"
             >
-              <Avatar name={name} size={28} kind={kind} />
+              <Avatar
+                name={name}
+                size={30}
+                kind={kind}
+                className="ring-2 ring-white dark:ring-neutral-900"
+              />
               <div className="flex-1 min-w-0">
-                <div className="truncate text-sm text-neutral-700 dark:text-neutral-200">
+                <div className="truncate text-sm font-medium tracking-wide text-neutral-700 dark:text-neutral-200">
                   {name}
                 </div>
-                <div className="flex items-center gap-1 truncate text-xs text-neutral-400">
+                <div className="mt-1 flex items-center gap-1.5 truncate text-[11.5px] tracking-wide text-neutral-400">
                   {isAgent ? (
                     member.external ? (
-                      <GlobeIcon size={12} className="shrink-0" />
+                      <GlobeIcon size={12} className="shrink-0 opacity-60" />
                     ) : (
-                      <RobotIcon size={12} className="shrink-0" />
+                      <RobotIcon size={12} className="shrink-0 opacity-60" />
                     )
                   ) : (
-                    <PersonIcon size={12} className="shrink-0" />
+                    <PersonIcon size={12} className="shrink-0 opacity-60" />
                   )}
                   <span className="truncate">{identity}</span>
                 </div>
