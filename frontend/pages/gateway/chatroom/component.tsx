@@ -36,7 +36,7 @@ import {
   chatWait,
 } from '@/lib/api';
 import { RESIZE_HANDLE_CLASS } from '@/lib/layout';
-import { dateGroupKey } from '@/pages/agent/chat/types';
+import { dateGroupKey, formatMessageTime } from '@/pages/agent/chat/types';
 import { useSidebarResize } from '@/pages/agent/chat/use-sidebar-resize';
 
 // 已读水位线只在客户端 localStorage：键 = 参与者 UUID + 频道 ID，值 = 最后读到的 seq。
@@ -87,34 +87,12 @@ function isAbort(err: unknown): boolean {
   return !!err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError';
 }
 
-// 把 unix 秒格式化成侧栏时间：今天显示 HH:MM，昨天显示"昨天"，更早显示日期。
-function formatLastTime(unixSec: number): string {
+// 频道列表与消息气泡的时间戳统一用 chat session 的 formatMessageTime：
+// 今天 HH:MM / 昨天 HH:MM / 前天 HH:MM / M/D HH:MM / YYYY/M/D HH:MM。
+// 0 值（未落库/无时间）返回空串。
+function formatChatTime(unixSec: number): string {
   if (!unixSec) return '';
-  const d = new Date(unixSec * 1000);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  if (sameDay) {
-    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  }
-  const y = new Date(now);
-  y.setDate(now.getDate() - 1);
-  const isYesterday =
-    d.getFullYear() === y.getFullYear() &&
-    d.getMonth() === y.getMonth() &&
-    d.getDate() === y.getDate();
-  if (isYesterday) return '昨天';
-  return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
-function formatMessageTime(unixSec: number): string {
-  if (!unixSec) return '';
-  return new Date(unixSec * 1000).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatMessageTime(unixSec);
 }
 
 // 乐观气泡：seq=0 表示尚未落库，按 uuid 与真实消息对账。
@@ -993,7 +971,7 @@ function ChatroomPage() {
                               </div>
                               <div className="text-[13px] truncate mt-1">
                                 <span className={timeStyle}>
-                                  {formatLastTime(channel.last_time)}
+                                  {formatChatTime(channel.last_time)}
                                 </span>
                               </div>
                             </div>
@@ -1177,7 +1155,7 @@ function ChatroomPage() {
                             >
                               <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                               <div className="text-xs mt-1 text-primary-100 flex items-center gap-2">
-                                <span>{formatMessageTime(msg.created)}</span>
+                                <span>{formatChatTime(msg.created)}</span>
                               </div>
                             </div>
                           </div>
@@ -1196,7 +1174,7 @@ function ChatroomPage() {
                             <div className="px-4 py-2 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
                               <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                               <div className="flex items-center gap-2 text-xs mt-1 text-neutral-400">
-                                <span>{formatMessageTime(msg.created)}</span>
+                                <span>{formatChatTime(msg.created)}</span>
                               </div>
                             </div>
                           </div>
