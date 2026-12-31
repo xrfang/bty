@@ -32,8 +32,7 @@ func TestChatBootstrap(t *testing.T) {
 			Header string `json:"header"`
 		} `json:"auth"`
 		Identity struct {
-			Agent           string `json:"agent"`
-			ParticipantUUID string `json:"participant_uuid"`
+			Agent string `json:"agent"`
 		} `json:"identity"`
 		Endpoints []struct {
 			Method string `json:"method"`
@@ -49,18 +48,19 @@ func TestChatBootstrap(t *testing.T) {
 	if data.Auth.Type != "bearer" || data.Auth.Header == "" {
 		t.Fatalf("auth 字段不符: %+v", data.Auth)
 	}
-	if data.Identity.Agent != "agentA" || data.Identity.ParticipantUUID == "" {
-		t.Fatalf("identity 字段不符（应回显 agent 名与自动登记的参与者 uuid）: %+v", data.Identity)
+	if data.Identity.Agent != "agentA" {
+		t.Fatalf("identity 字段不符（应回显 agent 名）: %+v", data.Identity)
 	}
 	if len(data.Workflow) == 0 || len(data.Notes) == 0 || len(data.Errors) == 0 {
 		t.Fatalf("workflow/notes/errors 不应为空: %+v", data)
 	}
 	// 端点清单应包含核心 chat 端点（从 hap 注册表自动汇总）。
 	want := map[string]bool{
-		"GET /api/chat/me":        false,
-		"GET /api/chat/channels":  false,
-		"GET /api/chat/wait":      false,
-		"GET /api/chat/bootstrap": false,
+		"GET /api/chat/me":            false,
+		"GET /api/chat/channels":      false,
+		"GET /api/chat/wait":          false,
+		"GET /api/chat/bootstrap":     false,
+		"POST /api/chat/participants": false,
 	}
 	for _, ep := range data.Endpoints {
 		key := ep.Method + " " + ep.Path

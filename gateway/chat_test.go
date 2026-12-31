@@ -68,7 +68,6 @@ var chatTestDDL = []string{
 		created INTEGER NOT NULL DEFAULT (unixepoch())
 	)`,
 	`CREATE UNIQUE INDEX idx_participants_auth ON participants(auth_agent, auth_login) WHERE auth_agent IS NOT NULL`,
-	`CREATE UNIQUE INDEX idx_participants_owner ON participants(owner) WHERE owner IS NOT NULL`,
 	`CREATE TABLE channels (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -100,6 +99,7 @@ var chatTestDDL = []string{
 	)`,
 	`CREATE INDEX idx_message_mentions_participant ON message_mentions(participant_uuid)`,
 }
+
 // TestChatTestDDLMatchesSchema 保证测试建库 DDL 与真实 gateway schema 不漂移。
 func TestChatTestDDLMatchesSchema(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
@@ -121,8 +121,6 @@ func TestChatTestDDLMatchesSchema(t *testing.T) {
 		t.Fatalf("测试 DDL 与真实 schema 不一致: %+v", diffs)
 	}
 }
-
-
 
 // newChatTestEnv 建独立内存库（含全部聊天表）并注册聊天 API 到独立 mux。
 func newChatTestEnv(t *testing.T) *chatTestEnv {
@@ -355,6 +353,57 @@ func TestChatAgentAuthAndAutoRegister(t *testing.T) {
 	cookie := e.humanCookie(u, "agent1", "alice")
 	if r := e.req(http.MethodGet, "/api/chat/me", nil, cookie, "bad-key"); r.Code != 401 {
 		t.Fatalf("Bearer 无效不应回退 cookie，实际 %d", r.Code)
+	}
+}
+
+// TestChatAgentWriteRequiresParticipant 验证 Bearer 写端点必须带 participant uuid，
+// 且该 uuid 的 owner 必须等于 agent name；带合法 participant 可正常创建频道/发消息/退出。
+func TestChatAgentWriteRequiresParticipant(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+	e.addAgent("agentB", "keyB")
+
+	// 显式创建 agent 角色 participant。
+	pr := e.req(http.MethodPost, "/api/chat/participants", map[string]any{"nickname": "角色甲"}, "", "keyA")
+	if pr.Code != http.StatusOK {
+		t.Fatalf("创建 participant 失败: code=%d mesg=%s", pr.Code, pr.Mesg)
+	}
+	var p struct {
+		UUID string `json:"uuid"`
+	}
+	json.Unmarshal(pr.Data, &p)
+	if p.UUID == "" {
+		t.Fatal("创建 participant 未返回 uuid")
+	}
+
+	// 不带 participant → 401 invalid_participant。
+	if r := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": "无角色"}, "", "keyA"); r.Code != 401 || !bytes.Contains(r.Data, []byte("invalid_participant")) {
+		t.Fatalf("Bearer 写端点缺 participant 应 401 invalid_participant，实际 code=%d data=%s", r.Code, r.Data)
+	}
+	// 冒用他人 participant → 401 invalid_participant。
+	if r := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": "冒用", "participant": p.UUID}, "", "keyB"); r.Code != 401 || !bytes.Contains(r.Data, []byte("invalid_participant")) {
+		t.Fatalf("冒用他人 participant 应 401 invalid_participant，实际 code=%d data=%s", r.Code, r.Data)
+	}
+	// 带合法 participant → 创建频道成功。
+	cr := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": "角色频道", "participant": p.UUID}, "", "keyA")
+	if cr.Code != http.StatusOK {
+		t.Fatalf("带合法 participant 创建频道应 200，实际 code=%d mesg=%s", cr.Code, cr.Mesg)
+	}
+	var ch struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(cr.Data, &ch)
+	// 发消息成功。
+	mr := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/messages",
+		map[string]any{"uuid": newMsgUUID(), "content": "hi", "participant": p.UUID}, "", "keyA")
+	if mr.Code != http.StatusOK {
+		t.Fatalf("带合法 participant 发消息应 200，实际 code=%d mesg=%s", mr.Code, mr.Mesg)
+	}
+	// 退出频道成功。
+	lr := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/leave",
+		map[string]any{"participant": p.UUID}, "", "keyA")
+	if lr.Code != http.StatusOK {
+		t.Fatalf("带合法 participant 退出频道应 200，实际 code=%d mesg=%s", lr.Code, lr.Mesg)
 	}
 }
 
@@ -783,9 +832,9 @@ func TestChatDispatcherOnlyNotifiesMembers(t *testing.T) {
 	aliceCookie := e.humanCookie(alice, "agent1", "alice")
 	chID := e.createChannel(aliceCookie, "分发", "") // alice 是成员，bob 不是
 
-	wAlice := chatDispatch.register(alice)
+	wAlice := chatDispatch.register([]string{alice})
 	defer chatDispatch.unregister(wAlice)
-	wBob := chatDispatch.register(bob)
+	wBob := chatDispatch.register([]string{bob})
 	defer chatDispatch.unregister(wBob)
 
 	chatDispatch.notify(chID, 7)
@@ -934,7 +983,7 @@ func TestChatUUIDIdempotentNoDispatch(t *testing.T) {
 	cookie := e.humanCookie(alice, "agent1", "alice")
 	chID := e.createChannel(cookie, "幂等分发", "")
 
-	w := chatDispatch.register(alice)
+	w := chatDispatch.register([]string{alice})
 	defer chatDispatch.unregister(w)
 
 	msgUUID := newMsgUUID()
@@ -950,5 +999,320 @@ func TestChatUUIDIdempotentNoDispatch(t *testing.T) {
 	case ev := <-w.ch:
 		t.Fatalf("幂等命中不应触发分发，却收到 %+v", ev)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// waitWaiter 等待分发器出现至少 n 个等待者（长轮询注册是异步的）。
+func waitWaiter(t *testing.T, n int) {
+	t.Helper()
+	for range 200 {
+		chatDispatch.mu.Lock()
+		got := len(chatDispatch.waiters)
+		chatDispatch.mu.Unlock()
+		if got >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("等待 %d 个 waiter 注册超时", n)
+}
+
+// TestChatWaitMultiParticipant 验证 wait 支持多 participant（逗号分隔 / Bearer 省略取名下全部），
+// 事件带 participant 字段，且 dispatcher 按 participant 集合匹配等待者。
+func TestChatWaitMultiParticipant(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+	e.addAgent("agentB", "keyB")
+
+	createP := func(nick string) string {
+		r := e.req(http.MethodPost, "/api/chat/participants", map[string]any{"nickname": nick}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建 participant 失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var p struct {
+			UUID string `json:"uuid"`
+		}
+		json.Unmarshal(r.Data, &p)
+		return p.UUID
+	}
+	p1 := createP("角色一")
+	p2 := createP("角色二")
+
+	// p1 建频道（自动成为成员），p2 发言加入频道。
+	cr := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": "多角色", "participant": p1}, "", "keyA")
+	if cr.Code != 200 {
+		t.Fatalf("创建频道失败: code=%d mesg=%s", cr.Code, cr.Mesg)
+	}
+	var ch struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(cr.Data, &ch)
+	if r := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/messages",
+		map[string]any{"uuid": newMsgUUID(), "content": "join", "participant": p2}, "", "keyA"); r.Code != 200 {
+		t.Fatalf("p2 发言失败: code=%d mesg=%s", r.Code, r.Mesg)
+	}
+
+	// 逗号分隔两个 participant：命中其中一个即收到带 participant 的事件。
+	done := make(chan []byte, 1)
+	go func() {
+		r := httptest.NewRequest(http.MethodGet, "/api/chat/wait?timeout=5&participant="+p1+","+p2, nil)
+		r.Header.Set("Authorization", "Bearer keyA")
+		rec := httptest.NewRecorder()
+		e.mux.ServeHTTP(rec, r)
+		done <- rec.Body.Bytes()
+	}()
+	waitWaiter(t, 1)
+	if r := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/messages",
+		map[string]any{"uuid": newMsgUUID(), "content": "触发", "participant": p1}, "", "keyA"); r.Code != 200 {
+		t.Fatalf("触发发言失败: code=%d mesg=%s", r.Code, r.Mesg)
+	}
+	select {
+	case body := <-done:
+		var cr struct {
+			Code int `json:"code"`
+			Data struct {
+				Channels []chatEvent `json:"channels"`
+			} `json:"data"`
+		}
+		json.Unmarshal(body, &cr)
+		if cr.Code != 200 || len(cr.Data.Channels) != 1 {
+			t.Fatalf("wait 应返回 1 个事件: %s", body)
+		}
+		ev := cr.Data.Channels[0]
+		if ev.Channel != ch.ID || (ev.Participant != p1 && ev.Participant != p2) {
+			t.Fatalf("事件载荷不符: %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("wait 应在收到通知后立即返回")
+	}
+
+	// Bearer 省略 participant：等待该 agent 名下全部 participant。
+	done2 := make(chan []byte, 1)
+	go func() {
+		r := httptest.NewRequest(http.MethodGet, "/api/chat/wait?timeout=5", nil)
+		r.Header.Set("Authorization", "Bearer keyA")
+		rec := httptest.NewRecorder()
+		e.mux.ServeHTTP(rec, r)
+		done2 <- rec.Body.Bytes()
+	}()
+	waitWaiter(t, 1)
+	if r := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/messages",
+		map[string]any{"uuid": newMsgUUID(), "content": "触发2", "participant": p2}, "", "keyA"); r.Code != 200 {
+		t.Fatalf("触发发言失败: code=%d mesg=%s", r.Code, r.Mesg)
+	}
+	select {
+	case body := <-done2:
+		var cr struct {
+			Code int `json:"code"`
+			Data struct {
+				Channels []chatEvent `json:"channels"`
+			} `json:"data"`
+		}
+		json.Unmarshal(body, &cr)
+		if cr.Code != 200 || len(cr.Data.Channels) != 1 {
+			t.Fatalf("wait 应返回 1 个事件: %s", body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("wait 应在收到通知后立即返回")
+	}
+
+	// 冒用他人 participant → 401 invalid_participant。
+	if r := e.req(http.MethodGet, "/api/chat/wait?timeout=1&participant="+p1, nil, "", "keyB"); r.Code != 401 || !bytes.Contains(r.Data, []byte("invalid_participant")) {
+		t.Fatalf("冒用他人 participant 应 401 invalid_participant，实际 code=%d data=%s", r.Code, r.Data)
+	}
+}
+
+// TestChatAgentMultipleParticipants 验证一个 agent 可显式创建多个 participant（uuid 不同），
+// 且每个 participant 都能通过 Bearer + participant uuid 定位到自己的身份。
+func TestChatAgentMultipleParticipants(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+
+	createP := func(nick string) string {
+		r := e.req(http.MethodPost, "/api/chat/participants", map[string]any{"nickname": nick}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建 participant 失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var p struct {
+			UUID string `json:"uuid"`
+		}
+		json.Unmarshal(r.Data, &p)
+		return p.UUID
+	}
+	p1 := createP("角色一")
+	p2 := createP("角色二")
+	if p1 == "" || p2 == "" || p1 == p2 {
+		t.Fatalf("同一 agent 应可创建多个 participant 且 uuid 不同: p1=%q p2=%q", p1, p2)
+	}
+	// 两个 participant 的 owner 都是 agentA。
+	var n int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM participants WHERE owner='agentA' AND uuid IN (?,?)`, p1, p2).Scan(&n); err != nil {
+		t.Fatalf("查询 participants 失败: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("两个 participant 应都属于 agentA，实际命中 %d", n)
+	}
+	// GET /api/chat/me?participant= 分别返回对应身份。
+	for _, p := range []string{p1, p2} {
+		r := e.req(http.MethodGet, "/api/chat/me?participant="+p, nil, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("me?participant=%s 应 200，实际 code=%d mesg=%s", p, r.Code, r.Mesg)
+		}
+		var me struct {
+			UUID  string `json:"uuid"`
+			Owner string `json:"owner"`
+		}
+		json.Unmarshal(r.Data, &me)
+		if me.UUID != p || me.Owner != "agentA" {
+			t.Fatalf("me 身份不符: %+v", me)
+		}
+	}
+}
+
+// TestChatDispatcherMatchesParticipantSet 验证 dispatcher 按 waiter 的 participant 集合匹配：
+// 只有 waiter 集合中且是频道成员的 participant 才会收到事件，事件带对应 participant。
+func TestChatDispatcherMatchesParticipantSet(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+
+	createP := func(nick string) string {
+		r := e.req(http.MethodPost, "/api/chat/participants", map[string]any{"nickname": nick}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建 participant 失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var p struct {
+			UUID string `json:"uuid"`
+		}
+		json.Unmarshal(r.Data, &p)
+		return p.UUID
+	}
+	p1 := createP("角色一")
+	p2 := createP("角色二")
+	p3 := createP("角色三")
+
+	// ch1 只有 p1 是成员；ch2 只有 p2 是成员。
+	createCh := func(p, name string) string {
+		r := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": name, "participant": p}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建频道失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var ch struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(r.Data, &ch)
+		return ch.ID
+	}
+	ch1 := createCh(p1, "频道一")
+	ch2 := createCh(p2, "频道二")
+
+	w := chatDispatch.register([]string{p1, p2})
+	defer chatDispatch.unregister(w)
+
+	// ch1 通知 → 只命中 p1。
+	chatDispatch.notify(ch1, 3)
+	select {
+	case ev := <-w.ch:
+		if ev.Channel != ch1 || ev.MaxID != 3 || ev.Participant != p1 {
+			t.Fatalf("ch1 事件应命中 p1，实际 %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("p1 应收到 ch1 通知")
+	}
+	// ch2 通知 → 只命中 p2。
+	chatDispatch.notify(ch2, 4)
+	select {
+	case ev := <-w.ch:
+		if ev.Channel != ch2 || ev.MaxID != 4 || ev.Participant != p2 {
+			t.Fatalf("ch2 事件应命中 p2，实际 %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("p2 应收到 ch2 通知")
+	}
+	// 只等待 p3（非任何频道成员）的 waiter 不应收到通知。
+	w3 := chatDispatch.register([]string{p3})
+	defer chatDispatch.unregister(w3)
+	chatDispatch.notify(ch1, 5)
+	select {
+	case ev := <-w3.ch:
+		t.Fatalf("非成员 p3 不应收到通知，却收到 %+v", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestChatWaitMultiParticipantPerRole 验证一个 agent 一条 wait 连接等待两个角色时，
+// 两个角色分别被 @ 触发，事件带各自对应的 participant。
+func TestChatWaitMultiParticipantPerRole(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+
+	createP := func(nick string) string {
+		r := e.req(http.MethodPost, "/api/chat/participants", map[string]any{"nickname": nick}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建 participant 失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var p struct {
+			UUID string `json:"uuid"`
+		}
+		json.Unmarshal(r.Data, &p)
+		return p.UUID
+	}
+	p1 := createP("角色一")
+	p2 := createP("角色二")
+
+	createCh := func(p, name string) string {
+		r := e.req(http.MethodPost, "/api/chat/channels", map[string]any{"name": name, "participant": p}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("创建频道失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var ch struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(r.Data, &ch)
+		return ch.ID
+	}
+	ch1 := createCh(p1, "角色一频道")
+	ch2 := createCh(p2, "角色二频道")
+
+	waitOnce := func(triggerCh, triggerP string) chatEvent {
+		t.Helper()
+		done := make(chan []byte, 1)
+		go func() {
+			r := httptest.NewRequest(http.MethodGet, "/api/chat/wait?timeout=5&participant="+p1+","+p2, nil)
+			r.Header.Set("Authorization", "Bearer keyA")
+			rec := httptest.NewRecorder()
+			e.mux.ServeHTTP(rec, r)
+			done <- rec.Body.Bytes()
+		}()
+		waitWaiter(t, 1)
+		if r := e.req(http.MethodPost, "/api/chat/channels/"+triggerCh+"/messages",
+			map[string]any{"uuid": newMsgUUID(), "content": "触发", "participant": triggerP}, "", "keyA"); r.Code != 200 {
+			t.Fatalf("触发发言失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		select {
+		case body := <-done:
+			var cr struct {
+				Code int `json:"code"`
+				Data struct {
+					Channels []chatEvent `json:"channels"`
+				} `json:"data"`
+			}
+			json.Unmarshal(body, &cr)
+			if cr.Code != 200 || len(cr.Data.Channels) != 1 {
+				t.Fatalf("wait 应返回 1 个事件: %s", body)
+			}
+			return cr.Data.Channels[0]
+		case <-time.After(3 * time.Second):
+			t.Fatal("wait 应在收到通知后立即返回")
+			return chatEvent{}
+		}
+	}
+
+	// 角色一被触发 → 事件 participant 必须是 p1。
+	if ev := waitOnce(ch1, p1); ev.Channel != ch1 || ev.Participant != p1 {
+		t.Fatalf("角色一事件不符: %+v", ev)
+	}
+	// 角色二被触发 → 事件 participant 必须是 p2。
+	if ev := waitOnce(ch2, p2); ev.Channel != ch2 || ev.Participant != p2 {
+		t.Fatalf("角色二事件不符: %+v", ev)
 	}
 }

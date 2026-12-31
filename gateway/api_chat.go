@@ -40,9 +40,14 @@ func nullableField(s string) *string {
 	return &s
 }
 
+// chatParticipantArg 从请求参数取 participant uuid（body 或 query，未带时为空串）。
+func chatParticipantArg(a *arg.Args) string {
+	return strings.TrimSpace(arg.Get[string](a, "participant"))
+}
+
 // handleChatMe 返回当前聊天身份。
 func handleChatMe(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	id, ae := resolveChatIdentity(r, chatParticipantArg(a))
 	if ae != nil {
 		return ae.reply()
 	}
@@ -57,7 +62,7 @@ func handleChatMe(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 
 // handleChatChannelsList 列出全部频道（按最后活跃时间倒序，不分页）。
 func handleChatChannelsList(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	if _, ae := resolveChatIdentity(r); ae != nil {
+	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
 		return ae.reply()
 	}
 	return hap.Reply(http.StatusOK).WithData(map[string]any{"channels": chatListChannels()})
@@ -65,7 +70,7 @@ func handleChatChannelsList(a *arg.Args, w http.ResponseWriter, r *http.Request)
 
 // handleChatChannelsCreate 创建频道，创建者自动成为成员。
 func handleChatChannelsCreate(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	id, ae := resolveChatWriteIdentity(r, chatParticipantArg(a))
 	if ae != nil {
 		return ae.reply()
 	}
@@ -92,7 +97,7 @@ func handleChatChannelsCreate(a *arg.Args, w http.ResponseWriter, r *http.Reques
 
 // handleChatMembers 返回频道成员（订阅者）列表。
 func handleChatMembers(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	if _, ae := resolveChatIdentity(r); ae != nil {
+	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
 		return ae.reply()
 	}
 	channelID := arg.Get[string](a, "channelID")
@@ -104,7 +109,7 @@ func handleChatMembers(a *arg.Args, w http.ResponseWriter, r *http.Request) any 
 
 // handleChatMessagesList 拉取消息：after 增量 / before 历史回补 / 默认最新 limit 条。
 func handleChatMessagesList(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	if _, ae := resolveChatIdentity(r); ae != nil {
+	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
 		return ae.reply()
 	}
 	channelID := arg.Get[string](a, "channelID")
@@ -122,7 +127,7 @@ func handleChatMessagesList(a *arg.Args, w http.ResponseWriter, r *http.Request)
 
 // handleChatMessagesPost 发送消息：客户端 uuid 幂等，事务内分配 seq，落库后触发分发。
 func handleChatMessagesPost(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	id, ae := resolveChatWriteIdentity(r, chatParticipantArg(a))
 	if ae != nil {
 		return ae.reply()
 	}
@@ -164,7 +169,7 @@ func handleChatMessagesPost(a *arg.Args, w http.ResponseWriter, r *http.Request)
 
 // handleChatLeave 退出频道（取消订阅），幂等。
 func handleChatLeave(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	id, ae := resolveChatWriteIdentity(r, chatParticipantArg(a))
 	if ae != nil {
 		return ae.reply()
 	}
@@ -178,7 +183,7 @@ func handleChatLeave(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 
 // handleChatParticipants 返回 @ 候选（最近活跃优先，排除自己）。
 func handleChatParticipants(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	id, ae := resolveChatIdentity(r, chatParticipantArg(a))
 	if ae != nil {
 		return ae.reply()
 	}
@@ -193,6 +198,28 @@ func handleChatParticipants(a *arg.Args, w http.ResponseWriter, r *http.Request)
 	return hap.Reply(http.StatusOK).WithData(map[string]any{"participants": list})
 }
 
+// handleChatParticipantsCreate 显式创建一个 agent 角色 participant（Bearer 鉴权）。
+// 一个 agent 可拥有多个角色，故不再自动建，由调用方指定 nickname 创建并返回 uuid。
+func handleChatParticipantsCreate(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	agentName := authAgentByKey(gwDB(), r)
+	if agentName == "" {
+		return hap.Reply(http.StatusUnauthorized).WithHelp("API Key 无效")
+	}
+	nickname := strings.TrimSpace(arg.Get[string](a, "nickname"))
+	if msg := validateNickname(nickname); msg != "" {
+		return hap.Reply(http.StatusBadRequest).WithHelp(msg)
+	}
+	u := uuid.NewV4().String()
+	dbop.Exec(gwDB(),
+		`INSERT INTO participants (uuid, owner, auth_agent, auth_login, nickname) VALUES (?,?,NULL,NULL,?)`,
+		u, agentName, nickname)
+	return hap.Reply(http.StatusOK).WithData(map[string]any{
+		"uuid":     u,
+		"nickname": nickname,
+		"owner":    agentName,
+	})
+}
+
 // chatWaitTimeout 把 timeout 秒数截断到 [1,30]，缺省/非正取 30。
 func chatWaitTimeout(sec int) time.Duration {
 	if sec <= 0 {
@@ -204,14 +231,49 @@ func chatWaitTimeout(sec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
+// chatWaitParticipants 解析 wait 请求要等待的 participant 集合。
+// Bearer：query participant 可逗号分隔多个 uuid，逐个校验 owner == agent；
+// 未传时取该 agent 名下全部 participant。Cookie：用会话绑定的 participant uuid。
+func chatWaitParticipants(a *arg.Args, r *http.Request) ([]string, *chatAuthErr) {
+	raw := chatParticipantArg(a)
+	if r.Header.Get("Authorization") != "" {
+		agentName := authAgentByKey(gwDB(), r)
+		if agentName == "" {
+			return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_key", mesg: "API Key 无效"}
+		}
+		if raw == "" {
+			return chatAgentParticipantUUIDs(agentName), nil
+		}
+		seen := map[string]bool{}
+		list := []string{}
+		for _, u := range strings.Split(raw, ",") {
+			u = strings.TrimSpace(u)
+			if u == "" || seen[u] {
+				continue
+			}
+			seen[u] = true
+			if loadAgentParticipant(agentName, u) == nil {
+				return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_participant", mesg: "participant 不存在或不属于该 Agent"}
+			}
+			list = append(list, u)
+		}
+		return list, nil
+	}
+	id, ae := resolveChatIdentity(r, "")
+	if ae != nil {
+		return nil, ae
+	}
+	return []string{id.UUID}, nil
+}
+
 // handleChatWait 长轮询等待新消息通知；超时返回空列表，timeout 截断到 30 秒。
 func handleChatWait(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	id, ae := resolveChatIdentity(r)
+	participants, ae := chatWaitParticipants(a, r)
 	if ae != nil {
 		return ae.reply()
 	}
 	timeout := chatWaitTimeout(arg.Get[int](a, "timeout"))
-	waiter := chatDispatch.register(id.UUID)
+	waiter := chatDispatch.register(participants)
 	defer chatDispatch.unregister(waiter)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -238,7 +300,9 @@ func handleChatLogout(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 // apiChat 注册聊天室全部 API 路由。mx 省略时注册到 http.DefaultServeMux（测试可传入独立 mux）。
 func apiChat(mx ...*http.ServeMux) {
 	hap.Register(api.New("/api/chat/me").WithHandlers(
-		handler.GET().WithActions(handleChatMe).WithHelp("当前聊天身份"),
+		handler.GET().WithParams(
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
+		).WithActions(handleChatMe).WithHelp("当前聊天身份"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/logout").WithHandlers(
@@ -246,16 +310,20 @@ func apiChat(mx ...*http.ServeMux) {
 	), mx...)
 
 	hap.Register(api.New("/api/chat/channels").WithHandlers(
-		handler.GET().WithActions(handleChatChannelsList).WithHelp("列出全部频道"),
+		handler.GET().WithParams(
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
+		).WithActions(handleChatChannelsList).WithHelp("列出全部频道"),
 		handler.POST().WithParams(
 			param.New[string]("name").IsRequired().WithHelp("频道名称（trim 后非空，≤32 字符）"),
 			param.New[string]("memo").WithHelp("频道说明（≤256 字符）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 必填）"),
 		).WithActions(handleChatChannelsCreate).WithHelp("创建频道"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/channels/{channelID}/members").WithHandlers(
 		handler.GET().WithParams(
 			param.New[string]("channelID").IsRequired().WithHelp("频道 ID"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
 		).WithActions(handleChatMembers).WithHelp("频道成员列表"),
 	), mx...)
 
@@ -265,17 +333,20 @@ func apiChat(mx ...*http.ServeMux) {
 			param.New[int64]("after").WithHelp("增量：返回 seq>after"),
 			param.New[int64]("before").WithHelp("历史回补：返回 seq<before"),
 			param.New[int]("limit").WithHelp("条数上限（默认 50，上限 200）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
 		).WithActions(handleChatMessagesList).WithHelp("拉取消息"),
 		handler.POST().WithParams(
 			param.New[string]("channelID").IsRequired().WithHelp("频道 ID"),
 			param.New[string]("uuid").IsRequired().WithHelp("客户端生成的 uuidv4"),
 			param.New[string]("content").WithHelp("消息内容（≤64K 字节）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 必填）"),
 		).WithActions(handleChatMessagesPost).WithHelp("发送消息（uuid 幂等）"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/channels/{channelID}/leave").WithHandlers(
 		handler.POST().WithParams(
 			param.New[string]("channelID").IsRequired().WithHelp("频道 ID"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 必填）"),
 		).WithActions(handleChatLeave).WithHelp("退出频道（取消订阅）"),
 	), mx...)
 
@@ -283,12 +354,17 @@ func apiChat(mx ...*http.ServeMux) {
 		handler.GET().WithParams(
 			param.New[string]("q").WithHelp("昵称/登录名/agent 名的子串过滤"),
 			param.New[int]("limit").WithHelp("条数上限（默认 10）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
 		).WithActions(handleChatParticipants).WithHelp("@ 候选列表"),
+		handler.POST().WithParams(
+			param.New[string]("nickname").IsRequired().WithHelp("角色昵称（≤32 字符）"),
+		).WithActions(handleChatParticipantsCreate).WithHelp("创建 agent 角色 participant（Bearer 鉴权）"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/wait").WithHandlers(
 		handler.GET().WithParams(
 			param.New[int]("timeout").WithHelp("等待秒数（服务端截断到 30）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可逗号分隔多个；省略=该 agent 名下全部）"),
 		).WithActions(handleChatWait).WithHelp("长轮询等待新消息通知"),
 	), mx...)
 

@@ -98,7 +98,7 @@ func TestChatLoginUnregisteredRecordsLogins(t *testing.T) {
 	// 后续 /api/chat/me 携带该 cookie，应识别为 not_registered。
 	meReq := httptest.NewRequest(http.MethodGet, "/api/chat/me", nil)
 	meReq.AddCookie(gw)
-	id, ae := resolveChatIdentity(meReq)
+	id, ae := resolveChatIdentity(meReq, "")
 	if id != nil {
 		t.Fatalf("未登记不应解析出身份，实际 %+v", id)
 	}
@@ -130,7 +130,7 @@ func TestChatLoginClearsStaleChat(t *testing.T) {
 
 	meReq := httptest.NewRequest(http.MethodGet, "/api/chat/me", nil)
 	meReq.AddCookie(&http.Cookie{Name: gwDeviceCookieName, Value: staleUUID})
-	id, ae := resolveChatIdentity(meReq)
+	id, ae := resolveChatIdentity(meReq, "")
 	if id != nil {
 		t.Fatalf("悬空 Chat 应被清除，实际仍解析出身份 %+v", id)
 	}
@@ -162,7 +162,7 @@ func TestChatFirstLoginFlow(t *testing.T) {
 
 	meReq := httptest.NewRequest(http.MethodGet, "/api/chat/me", nil)
 	meReq.AddCookie(&http.Cookie{Name: gwDeviceCookieName, Value: uuid})
-	if id, ae := resolveChatIdentity(meReq); id != nil || ae == nil || ae.reason != "not_registered" {
+	if id, ae := resolveChatIdentity(meReq, ""); id != nil || ae == nil || ae.reason != "not_registered" {
 		t.Fatalf("未登记应得 not_registered，实际 id=%+v ae=%+v", id, ae)
 	}
 
@@ -178,7 +178,7 @@ func TestChatFirstLoginFlow(t *testing.T) {
 
 	meReq2 := httptest.NewRequest(http.MethodGet, "/api/chat/me", nil)
 	meReq2.AddCookie(&http.Cookie{Name: gwDeviceCookieName, Value: uuid})
-	id, ae := resolveChatIdentity(meReq2)
+	id, ae := resolveChatIdentity(meReq2, "")
 	if id == nil || id.UUID != p.UUID || id.Nickname != "阿丽" {
 		t.Fatalf("登记后应解析出身份，实际 id=%+v ae=%+v", id, ae)
 	}

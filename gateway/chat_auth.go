@@ -3,8 +3,8 @@ package gateway
 import (
 	"net/http"
 	"time"
-	"uuid"
 
+	"go.xrfang.cn/act"
 	"go.xrfang.cn/dbop/v2"
 	"go.xrfang.cn/hap/v2"
 )
@@ -51,38 +51,52 @@ func loadParticipantByUUID(u string) *chatIdentity {
 	}
 }
 
-// ensureAgentParticipant 首次调用时自动登记 Agent 参与者（owner=agents.name）。
-// owner 唯一索引挡住并发重复插入，OR IGNORE 后统一回查。
-func ensureAgentParticipant(agentName string) *chatIdentity {
-	dbop.Exec(gwDB(),
-		`INSERT OR IGNORE INTO participants (uuid, owner, auth_agent, auth_login, nickname)
-		 VALUES (?,?,NULL,NULL,?)`,
-		uuid.NewV4().String(), agentName, agentName)
-	rec := dbop.QueryRow(gwDB(),
-		`SELECT uuid, nickname, owner FROM participants WHERE owner=?`, agentName)
-	if rec == nil {
+// chatAgentParticipantUUIDs 返回某 agent 名下全部 participant uuid（wait 未指定 participant 时用）。
+func chatAgentParticipantUUIDs(agentName string) []string {
+	rows := dbop.Query(gwDB(), `SELECT uuid FROM participants WHERE owner=?`, agentName)
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var u string
+		act.Assert(rows.Scan(&u))
+		out = append(out, u)
+	}
+	act.Assert(rows.Err())
+	return out
+}
+
+// loadAgentParticipant 按 uuid 查参与者并校验其 owner == agentName。
+// 不存在或归属不符返回 nil（一个 agent 可拥有多个 participant，不再自动建）。
+func loadAgentParticipant(agentName, participantUUID string) *chatIdentity {
+	if participantUUID == "" {
 		return nil
 	}
-	return &chatIdentity{
-		UUID:     rec.Str("uuid"),
-		Nickname: rec.Str("nickname"),
-		Owner:    rec.Str("owner"),
-		IsAgent:  true,
+	p := loadParticipantByUUID(participantUUID)
+	if p == nil || p.Owner != agentName {
+		return nil
 	}
+	return p
 }
 
 // resolveChatIdentity 解析请求的聊天身份。
 // Bearer 优先（无效不回退 cookie）；否则用 gw_device cookie 查 device.identity.Chat。
-func resolveChatIdentity(r *http.Request) (*chatIdentity, *chatAuthErr) {
+// participantUUID 仅对 Bearer 分支生效：非空则校验其 owner == agent name 并返回该角色身份，
+// 为空则返回最小 Agent 身份（UUID 空，供纯读端点用）。Cookie 分支忽略 participantUUID。
+func resolveChatIdentity(r *http.Request, participantUUID string) (*chatIdentity, *chatAuthErr) {
 	if r.Header.Get("Authorization") != "" {
 		agentName := authAgentByKey(gwDB(), r)
 		if agentName == "" {
 			return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_key", mesg: "API Key 无效"}
 		}
-		if id := ensureAgentParticipant(agentName); id != nil {
-			return id, nil
+		if participantUUID == "" {
+			// 多角色后不再自动建 participant：仅返回最小 Agent 身份（UUID 为空）。
+			return &chatIdentity{Owner: agentName, IsAgent: true}, nil
 		}
-		return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_key", mesg: "API Key 无效"}
+		p := loadAgentParticipant(agentName, participantUUID)
+		if p == nil {
+			return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_participant", mesg: "participant 不存在或不属于该 Agent"}
+		}
+		return p, nil
 	}
 
 	uuid := requestDeviceUUID(r)
@@ -110,6 +124,20 @@ func resolveChatIdentity(r *http.Request) (*chatIdentity, *chatAuthErr) {
 		return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "no_session", mesg: "聊天会话无效"}
 	}
 	return p, nil
+}
+
+// resolveChatWriteIdentity 用于写端点（以某角色行动）：在 resolveChatIdentity 基础上要求
+// 身份必须绑定到一个具体 participant。Cookie 人类会话天然有 UUID；Bearer 必须带 participant
+// uuid（否则 resolveChatIdentity 返回 UUID 为空的最小身份，此处拒绝）。
+func resolveChatWriteIdentity(r *http.Request, participantUUID string) (*chatIdentity, *chatAuthErr) {
+	id, ae := resolveChatIdentity(r, participantUUID)
+	if ae != nil {
+		return nil, ae
+	}
+	if id.UUID == "" {
+		return nil, &chatAuthErr{code: http.StatusUnauthorized, reason: "invalid_participant", mesg: "Bearer 请求必须指定 participant uuid"}
+	}
+	return id, nil
 }
 
 // recordChatLogin 把 (agent, login) 记入 device.identity.Logins 并落盘/下发 cookie，

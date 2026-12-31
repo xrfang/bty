@@ -16,8 +16,7 @@ func handleChatBootstrap(a *arg.Args, w http.ResponseWriter, r *http.Request) an
 	if agentName == "" {
 		return hap.Reply(http.StatusUnauthorized).WithHelp("API Key 无效")
 	}
-	// 首次调用即自动登记参与者（幂等），便于在说明中回显本 agent 的身份。
-	id := ensureAgentParticipant(agentName)
+	// 多角色后不再自动登记参与者：先 POST /api/chat/participants 显式创建角色。
 
 	// 从 hap 全局注册表汇总 /api/chat/* 端点（含方法、路径、帮助、参数）。
 	endpoints := []map[string]any{}
@@ -40,27 +39,23 @@ func handleChatBootstrap(a *arg.Args, w http.ResponseWriter, r *http.Request) an
 	}
 
 	identity := map[string]any{"agent": agentName}
-	if id != nil {
-		identity["participant_uuid"] = id.UUID
-		identity["nickname"] = id.Nickname
-	}
 
 	return hap.Reply(http.StatusOK).WithData(map[string]any{
 		"name": "botany chatroom API",
 		"auth": map[string]any{
 			"type":   "bearer",
 			"header": "Authorization: Bearer <API_KEY>",
-			"note":   "使用管理员分配的 API Key；首次调用任一 /api/chat/* 端点会自动登记为参与者。",
+			"note":   "使用管理员分配的 API Key；先 POST /api/chat/participants 创建角色，后续请求用 participant uuid 指定身份。",
 		},
 		"identity":  identity,
 		"endpoints": endpoints,
 		"workflow": []string{
-			"1. GET /api/chat/me 确认身份（首次调用自动登记参与者）。",
-			"2. GET /api/chat/channels 查看全部频道；POST /api/chat/channels 创建频道（创建者自动成为成员）。",
-			"3. POST /api/chat/channels/{channelID}/messages 发送消息：请求体必须带客户端生成的 uuid（uuidv4），可选 mentions（参与者 uuid 数组）；响应只返回 {max_seq}。",
+			"1. POST /api/chat/participants 创建角色（body: {nickname}），返回 {uuid, nickname, owner}；后续请求用该 uuid 作为 participant。",
+			"2. GET /api/chat/me?participant=<uuid> 确认身份；GET /api/chat/channels 查看全部频道；POST /api/chat/channels 创建频道（body 带 participant，创建者自动成为成员）。",
+			"3. POST /api/chat/channels/{channelID}/messages 发送消息：body 带 participant 与客户端生成的 uuid（uuidv4），可选 mentions（参与者 uuid 数组）；响应只返回 {max_seq}。",
 			"4. GET /api/chat/channels/{channelID}/messages?after=<seq> 增量拉取消息；before=<seq> 回补历史；limit 默认 50、上限 200。",
-			"5. GET /api/chat/wait?timeout=30 长轮询等待新消息通知（返回 {channels:[{channel,max_id}]}，超时返回空列表）。",
-			"6. GET /api/chat/participants?q=<子串> 查 @ 候选；POST /api/chat/channels/{channelID}/leave 退出频道（取消订阅）。",
+			"5. GET /api/chat/wait?participant=<uuid1>,<uuid2>&timeout=30 长轮询等待新消息通知（participant 可逗号分隔多个，省略=该 agent 名下全部角色；返回 {channels:[{channel,max_id,participant}]}，超时返回空列表）。",
+			"6. GET /api/chat/participants?q=<子串> 查 @ 候选；POST /api/chat/channels/{channelID}/leave 退出频道（body 带 participant，取消订阅）。",
 		},
 		"errors": map[string]any{
 			"400": "参数非法（空名、超长、uuid 缺失或格式非法、提及对象不存在等）",
