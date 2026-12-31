@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"bty/internal/keyex"
 	"bty/internal/ratelimit"
 
 	"github.com/coder/websocket"
@@ -146,10 +147,12 @@ func handleAdminAgentList(db *sql.DB) func(a *arg.Args, w http.ResponseWriter, r
 				"online":    false,
 				"version":   version.String,
 				"data_port": nil,
+				"external":  dataPort.Valid && dataPort.Int64 < 0,
 				"created":   created,
 				"updated":   updated,
 			}
-			if dataPort.Valid {
+			// data_port 归一化：0 等同于 NULL（均表示未分配端口），仅 >0 时返回该值。
+			if dataPort.Valid && dataPort.Int64 != 0 {
 				item["data_port"] = dataPort.Int64
 			}
 			if at, ok := online[name]; ok {
@@ -215,6 +218,82 @@ func handleAdminDeleteAgent(db *sql.DB) func(a *arg.Args, w http.ResponseWriter,
 	}
 }
 
+// handleAdminCreateExternalAgent 创建外部 agent（短授权）：生成 apikey（明文仅本次
+// 响应返回，库中只存 key_hash），data_port 固定 -1 表示外部，version 存备注 memo。
+func handleAdminCreateExternalAgent(db *sql.DB) func(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	return func(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+		if reply := requireAdmin(r, true); reply != nil {
+			return reply
+		}
+		name := arg.Get[string](a, "name")
+		if !agentNameRe.MatchString(name) {
+			return hap.Reply(http.StatusBadRequest).WithHelp(`name 需匹配 ^[\w.-]{3,32}$`)
+		}
+		memo := strings.TrimSpace(arg.Get[string](a, "memo"))
+		if len([]rune(memo)) > 128 {
+			return hap.Reply(http.StatusBadRequest).WithHelp("memo 不能超过 128 个字符")
+		}
+		var exists int
+		err := db.QueryRow(`SELECT 1 FROM agents WHERE name = ?`, name).Scan(&exists)
+		if err == nil {
+			return hap.Reply(http.StatusConflict).WithHelp("agent 已存在")
+		}
+		if err != sql.ErrNoRows {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		apiKey, err := keyex.GenerateExternalAPIKey()
+		if err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		now := time.Now().Unix()
+		_, err = db.Exec(`INSERT INTO agents (name, key_hash, data_port, version, created, updated) VALUES (?, ?, -1, ?, ?, ?)`,
+			name, keyex.HashAPIKey(apiKey), memo, now, now)
+		if err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		return hap.Reply(http.StatusOK).WithData(map[string]any{
+			"name":   name,
+			"apikey": apiKey,
+			"memo":   memo,
+		})
+	}
+}
+
+// handleAdminRekeyExternalAgent 重置外部 agent 的 apikey（短授权）：生成新 apikey 并
+// 更新 key_hash，明文仅本次响应返回。仅 data_port < 0 的外部 agent 可重置。
+func handleAdminRekeyExternalAgent(db *sql.DB) func(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	return func(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+		if reply := requireAdmin(r, true); reply != nil {
+			return reply
+		}
+		name := arg.Get[string](a, "name")
+		var dataPort sql.NullInt64
+		err := db.QueryRow(`SELECT data_port FROM agents WHERE name = ?`, name).Scan(&dataPort)
+		if err == sql.ErrNoRows {
+			return hap.Reply(http.StatusNotFound).WithHelp("agent 不存在")
+		}
+		if err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		if !dataPort.Valid || dataPort.Int64 >= 0 {
+			return hap.Reply(http.StatusBadRequest).WithHelp("仅外部 agent 支持重置密钥")
+		}
+		apiKey, err := keyex.GenerateExternalAPIKey()
+		if err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		_, err = db.Exec(`UPDATE agents SET key_hash = ?, updated = ? WHERE name = ?`,
+			keyex.HashAPIKey(apiKey), time.Now().Unix(), name)
+		if err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		return hap.Reply(http.StatusOK).WithData(map[string]any{
+			"name":   name,
+			"apikey": apiKey,
+		})
+	}
+}
+
 // apiAdminAgents 注册管理面 agent API 路由。
 func apiAdminAgents(db *sql.DB) {
 	hap.Register(api.New("/api/admin/shortauth").WithHandlers(
@@ -227,6 +306,17 @@ func apiAdminAgents(db *sql.DB) {
 		handler.DELETE().WithParams(
 			param.New[string]("name").IsRequired().WithHelp("要删除的 agent 名称"),
 		).WithActions(handleAdminDeleteAgent(db)).WithHelp("删除 agent 及其数据端口记录（短授权）"),
+	))
+	hap.Register(api.New("/api/admin/agents/external").WithHandlers(
+		handler.POST().WithParams(
+			param.New[string]("name").IsRequired().WithHelp("外部 agent 名称"),
+			param.New[string]("memo").WithHelp("备注（≤128 字符）"),
+		).WithActions(handleAdminCreateExternalAgent(db)).WithHelp("创建外部 agent（短授权，apikey 仅本次返回）"),
+	))
+	hap.Register(api.New("/api/admin/agents/external/rekey").WithHandlers(
+		handler.POST().WithParams(
+			param.New[string]("name").IsRequired().WithHelp("外部 agent 名称"),
+		).WithActions(handleAdminRekeyExternalAgent(db)).WithHelp("重置外部 agent 密钥（短授权，apikey 仅本次返回）"),
 	))
 	hap.Register(api.New("/api/admin/regcode").WithHandlers(
 		handler.POST().WithParams(

@@ -68,13 +68,19 @@ func SetupDataPorts(spec string, occurrences, port int) error {
 	return nil
 }
 
+// isExternalAgent 判断 data_port 是否表示外部 agent（固定 -1）。
+func isExternalAgent(dataPort int) bool { return dataPort < 0 }
+
 // allocateDataPort 为 agent 分配数据面端口并落 DB。
 // data_port 固定：已有值的 agent（重复注册）保持不变；
+// 0 等同于 NULL（未分配，走分配）；-1 表示外部 agent（不分配端口）；
 // 新分配取范围内最小空闲端口；删行才释放。
 func allocateDataPort(db *sql.DB, name string) (int, error) {
 	if row := dbop.QueryRow(db, "SELECT data_port FROM agents WHERE name=?", name); row != nil {
 		if p := row.Int("data_port"); p > 0 {
 			return int(p), nil
+		} else if p < 0 {
+			return 0, fmt.Errorf("外部 agent 不分配数据面端口")
 		}
 	}
 	used := map[int]bool{}

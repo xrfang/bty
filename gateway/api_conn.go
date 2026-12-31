@@ -193,6 +193,7 @@ var (
 //     注册流程在 verify 阶段把 agent 发来的 apikey 摘要落表，所以必须
 //     按 hash 比对，绝不能在 gateway 内存里存明文 apikey。
 //  3. 校验通过后维护在线连接表；旧连接会被覆盖。
+//  4. 外部 agent（data_port < 0）不走 /conn，直接 403。
 //
 // 与 serve/api_chat.go 的 /ws 一致：handler 自己接管 w/r（http.Error 或
 // websocket.Accept），返回 nil 让 hap 不再写响应。
@@ -217,6 +218,10 @@ func handleAgentConn(db *sql.DB) func(a *arg.Args, w http.ResponseWriter, r *htt
 		}
 		name := row.Str("name")
 		dataPort := int(row.Int("data_port"))
+		if isExternalAgent(dataPort) {
+			http.Error(w, "external agent cannot connect via /conn", http.StatusForbidden)
+			return nil
+		}
 
 		// 握手即上报版本：优先 header，兼容 query 参数；为空不覆盖。
 		ver := strings.TrimSpace(r.Header.Get("X-Agent-Version"))

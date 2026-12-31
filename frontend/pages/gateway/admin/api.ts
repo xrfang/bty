@@ -22,6 +22,7 @@ export interface AdminAgent {
   online: boolean;
   version: string;
   data_port: number | null;
+  external: boolean;
   created: number;
   updated: number;
   connected_at?: number;
@@ -51,6 +52,12 @@ export const adminApi = {
     const r = await fetch('/api/admin/schema');
     return r.json();
   },
+  /* 创建外部 agent（短授权），data: { name, apikey, memo }；apikey 仅本次返回 */
+  createExternalAgent: (name: string, memo: string) =>
+    post('/api/admin/agents/external', { name, memo }),
+  /* 重置外部 agent 密钥（短授权），data: { name, apikey }；apikey 仅本次返回 */
+  rekeyExternalAgent: (name: string) =>
+    post('/api/admin/agents/external/rekey', { name }),
   /* 删除 agent（短授权），data_port 记录随行删除 */
   delAgent: async (name: string): Promise<ApiBody> => {
     const r = await fetch(`/api/admin/agents?name=${encodeURIComponent(name)}`, {

@@ -298,18 +298,31 @@ function OtpSetupView({ onBack }: { onBack: () => void }) {
 function AgentCard({
   agent,
   onRegen,
+  onRekey,
   onDel,
 }: {
   agent: AdminAgent;
   onRegen: (name: string) => void;
+  onRekey: (name: string) => void;
   onDel: (name: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+  const ext = agent.external;
 
   return (
-    <div className="relative bg-white dark:bg-neutral-900 rounded-lg shadow border border-neutral-200 dark:border-neutral-800 p-4">
+    <div
+      className={`relative overflow-hidden rounded-lg shadow p-4 pl-5 ${
+        ext
+          ? 'bg-white dark:bg-neutral-900 border border-dashed border-indigo-400 dark:border-indigo-600'
+          : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800'
+      }`}
+    >
+      {/* 左侧色条：emerald=内部，indigo=外部 */}
+      <div
+        className={`absolute left-0 top-0 bottom-0 w-1.5 ${ext ? 'bg-indigo-500' : 'bg-emerald-500'}`}
+      />
       <div className="absolute top-2 right-2" ref={menuRef} onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
@@ -321,16 +334,29 @@ function AgentCard({
         </button>
         {menuOpen && (
           <div className="absolute right-0 top-full mt-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg py-1 z-10 w-40">
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onRegen(agent.name);
-              }}
-              className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700"
-            >
-              获取注册码
-            </button>
+            {ext ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onRekey(agent.name);
+                }}
+                className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700"
+              >
+                重置密钥
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onRegen(agent.name);
+                }}
+                className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700"
+              >
+                获取注册码
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -347,29 +373,40 @@ function AgentCard({
       <div className="flex items-start gap-3">
         <div
           className={`w-12 h-12 rounded-full flex items-center justify-center text-xl font-bold flex-shrink-0 ${
-            agent.online
-              ? 'bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400'
-              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500'
+            ext
+              ? 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400'
+              : agent.online
+                ? 'bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500'
           }`}
         >
-          {agent.name[0]}
+          {ext ? '⇄' : agent.name[0]}
         </div>
         <div className="flex-1 min-w-0 pr-6">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-medium truncate" title={agent.name}>
               {agent.name}
             </span>
-            <span
-              className={`px-1.5 py-0.5 text-xs rounded-full ${
-                agent.online
-                  ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400'
-                  : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800'
-              }`}
-            >
-              {agent.online ? '在线' : '离线'}
-            </span>
+            {ext ? (
+              <span className="px-1.5 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-400">
+                外部
+              </span>
+            ) : (
+              <span
+                className={`px-1.5 py-0.5 text-xs rounded-full ${
+                  agent.online
+                    ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400'
+                    : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800'
+                }`}
+              >
+                {agent.online ? '在线' : '离线'}
+              </span>
+            )}
           </div>
-          <div className="text-sm text-neutral-500 truncate font-mono" title={agent.version}>
+          <div
+            className={`text-sm text-neutral-500 truncate ${ext ? '' : 'font-mono'}`}
+            title={agent.version}
+          >
             {agent.version || '—'}
           </div>
         </div>
@@ -489,6 +526,7 @@ function MainView(props: {
   onLogout: () => void;
   onAddAgent: () => void;
   onRegen: (name: string) => void;
+  onRekey: (name: string) => void;
   onDelAgent: (name: string) => void;
   askShortThen: (action: () => void) => void;
 }) {
@@ -653,12 +691,23 @@ function MainView(props: {
               <h1 className="text-[22px] font-semibold">已注册agents</h1>
               <Button onClick={props.onAddAgent}>+ 添加 agent</Button>
             </div>
+            <div className="mt-3 flex items-center gap-4 text-[13px] text-neutral-500">
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block w-1.5 h-3.5 rounded-sm bg-emerald-500" />
+                内部 agent
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block w-1.5 h-3.5 rounded-sm bg-indigo-500" />
+                外部 agent
+              </span>
+            </div>
             <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {agents.map((a) => (
                 <AgentCard
                   key={a.name}
                   agent={a}
                   onRegen={props.onRegen}
+                  onRekey={props.onRekey}
                   onDel={props.onDelAgent}
                 />
               ))}
@@ -821,16 +870,21 @@ function MainView(props: {
 /* ===== 弹窗：添加 agent ===== */
 function AddAgentModal(props: {
   open: boolean;
-  onSubmit: (name: string) => void;
+  onSubmit: (name: string, memo: string, external: boolean) => void;
   onClose: () => void;
 }) {
+  const [type, setType] = useState<'internal' | 'external'>('internal');
   const [name, setName] = useState('');
+  const [memo, setMemo] = useState('');
   if (!props.open) return null;
+  const ext = type === 'external';
   const canSubmit = name.trim() !== '';
   const submit = () => {
     if (!canSubmit) return;
-    props.onSubmit(name.trim());
+    props.onSubmit(name.trim(), memo.trim(), ext);
     setName('');
+    setMemo('');
+    setType('internal');
   };
   return (
     <div
@@ -848,8 +902,36 @@ function AddAgentModal(props: {
     >
       <div className="rounded-[14px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-7 w-[440px] max-w-[92vw] shadow-xl">
         <h3 className="font-semibold mb-3">添加 agent</h3>
+        {/* 分段控件：内部 / 外部 */}
+        <div className="flex rounded-xl bg-neutral-100 dark:bg-neutral-800 p-1 mb-4">
+          {(
+            [
+              ['internal', '内部 Agent'],
+              ['external', '外部 Agent'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setType(k)}
+              className={`flex-1 rounded-lg py-1.5 text-sm transition-colors ${
+                type === k
+                  ? `bg-white dark:bg-neutral-900 font-semibold shadow-sm ${
+                      k === 'external'
+                        ? 'text-indigo-700 dark:text-indigo-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`
+                  : 'text-neutral-500'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <p className="text-[13px] text-neutral-500 mb-3.5">
-          为新 agent 指定名称，生成注册码前需要授权。
+          {ext
+            ? '为新外部 agent 指定名称与备注，生成 API Key 前需要授权。API Key 仅展示一次。'
+            : '为新 agent 指定名称，生成注册码前需要授权。'}
         </p>
         <Input
           autoFocus
@@ -857,12 +939,20 @@ function AddAgentModal(props: {
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
+        {ext && (
+          <Input
+            placeholder="备注（memo，可选）"
+            className="mt-3"
+            value={memo}
+            onChange={(e) => setMemo(e.target.value)}
+          />
+        )}
         <div className="flex justify-end gap-2.5 mt-4.5">
           <Button variant="outline" onClick={props.onClose}>
             取消
           </Button>
           <Button disabled={!canSubmit} onClick={submit}>
-            获取注册码
+            {ext ? '生成 API Key' : '获取注册码'}
           </Button>
         </div>
       </div>
@@ -958,6 +1048,41 @@ function RegCodeModal(props: {
   );
 }
 
+/* ===== 弹窗：外部 agent API Key 展示（仅展示一次） ===== */
+function ApiKeyModal(props: {
+  open: boolean;
+  apikey: string;
+  mode: 'create' | 'rekey';
+  onCopy: () => void;
+  onClose: () => void;
+}) {
+  if (!props.open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45">
+      <div className="rounded-[14px] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-7 w-[440px] max-w-[92vw] shadow-xl">
+        <h3 className="font-semibold mb-3">
+          {props.mode === 'create' ? '外部 Agent API Key' : '新的 API Key'}
+        </h3>
+        <p className="text-[13px] text-neutral-500">
+          请立即复制并妥善保存，外部 agent 使用该 Key 以 Bearer 方式接入聊天室
+        </p>
+        <div className="font-mono text-base tracking-wide rounded-[10px] border border-dashed border-indigo-500 bg-neutral-100 dark:bg-neutral-800 px-3.5 py-3.5 text-center break-all my-3.5">
+          {props.apikey}
+        </div>
+        <div className="flex justify-end gap-2.5">
+          <Button variant="outline" onClick={props.onCopy}>
+            复制
+          </Button>
+          <Button onClick={props.onClose}>完成</Button>
+        </div>
+        <div className="mt-3.5 rounded-[10px] border border-amber-300 bg-amber-50 dark:bg-amber-900/30 dark:border-amber-700 px-4 py-3 text-[13px] text-amber-700 dark:text-amber-400">
+          关闭本窗口后 API Key 不再展示（服务端只保存其哈希）；如遗失请重置密钥
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ===== 根组件 ===== */
 export default function AdminPage() {
   const { confirm } = useConfirm();
@@ -970,6 +1095,11 @@ export default function AdminPage() {
   const [otpError, setOtpError] = useState('');
   const [code, setCode] = useState('');
   const [codeLeft, setCodeLeft] = useState(5 * 60);
+  // 外部 agent API Key 展示（仅展示一次）：null 表示弹窗关闭
+  const [apiKeyInfo, setApiKeyInfo] = useState<{
+    apikey: string;
+    mode: 'create' | 'rekey';
+  } | null>(null);
   const pendingAction = useRef<(() => void) | null>(null);
   const addNameRef = useRef('');
   // 拉取 agent 列表（长授权）
@@ -1121,10 +1251,13 @@ export default function AdminPage() {
   };
 
   const delAgent = (name: string) => {
+    const ext = agents.find((a) => a.name === name)?.external ?? false;
     askShortThen(async () => {
       const ok = await confirm({
-        title: '删除 agent',
-        message: `确认删除 agent「${name}」？其 apikey 将立即失效。`,
+        title: ext ? '删除外部 agent' : '删除 agent',
+        message: ext
+          ? `确认删除外部 agent「${name}」？其 API Key 将立即失效，使用该 Key 的接入方将无法继续访问聊天室。`
+          : `确认删除 agent「${name}」？`,
         confirmText: '删除',
         destructive: true,
       });
@@ -1136,6 +1269,24 @@ export default function AdminPage() {
           fetchAgents();
         } else {
           showToast(b.mesg || b.help || '删除失败', 'error');
+        }
+      } catch {
+        showToast('网络错误，请重试', 'error');
+      }
+    });
+  };
+
+  // 重置外部 agent 密钥：短授权后调用，新 API Key 通过 ApiKeyModal 仅展示一次
+  const rekeyAgent = (name: string) => {
+    askShortThen(async () => {
+      try {
+        const b = await adminApi.rekeyExternalAgent(name);
+        if (isOk(b)) {
+          const d = b.data as { apikey?: string } | undefined;
+          setApiKeyInfo({ apikey: d?.apikey ?? '', mode: 'rekey' });
+          fetchAgents();
+        } else {
+          showToast(b.mesg || b.help || '重置密钥失败', 'error');
         }
       } catch {
         showToast('网络错误，请重试', 'error');
@@ -1165,15 +1316,33 @@ export default function AdminPage() {
           addNameRef.current = name;
           askShortThen(openRegCode);
         }}
+        onRekey={rekeyAgent}
         onDelAgent={delAgent}
         askShortThen={askShortThen}
       />
       <AddAgentModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onSubmit={(name) => {
-          addNameRef.current = name;
+        onSubmit={(name, memo, external) => {
           setAddOpen(false);
+          if (external) {
+            askShortThen(async () => {
+              try {
+                const b = await adminApi.createExternalAgent(name, memo);
+                if (isOk(b)) {
+                  const d = b.data as { apikey?: string } | undefined;
+                  setApiKeyInfo({ apikey: d?.apikey ?? '', mode: 'create' });
+                  fetchAgents();
+                } else {
+                  showToast(b.mesg || b.help || '创建外部 agent 失败', 'error');
+                }
+              } catch {
+                showToast('网络错误，请重试', 'error');
+              }
+            });
+            return;
+          }
+          addNameRef.current = name;
           askShortThen(openRegCode);
         }}
       />
@@ -1187,6 +1356,16 @@ export default function AdminPage() {
           showToast('已复制', 'success');
         }}
         onClose={() => setCodeOpen(false)}
+      />
+      <ApiKeyModal
+        open={!!apiKeyInfo}
+        apikey={apiKeyInfo?.apikey ?? ''}
+        mode={apiKeyInfo?.mode ?? 'create'}
+        onCopy={() => {
+          navigator.clipboard?.writeText(apiKeyInfo?.apikey ?? '');
+          showToast('已复制', 'success');
+        }}
+        onClose={() => setApiKeyInfo(null)}
       />
     </>
   );

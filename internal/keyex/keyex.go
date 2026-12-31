@@ -84,3 +84,11 @@ func GenerateAPIKey() (s string, err error) {
 	act.Ensure(io.ReadFull(rand.Reader, b))
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
+
+// GenerateExternalAPIKey 生成外部 agent 的 apikey，返回 "bty-" 前缀加 32 位小写十六进制字符串。
+func GenerateExternalAPIKey() (s string, err error) {
+	defer act.Catch(&err)
+	b := make([]byte, 16)
+	act.Ensure(io.ReadFull(rand.Reader, b))
+	return "bty-" + hex.EncodeToString(b), nil
+}
