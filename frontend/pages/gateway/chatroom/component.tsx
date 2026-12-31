@@ -908,7 +908,7 @@ function ChatroomPage() {
         >
           <div className="p-3 space-y-2 flex-shrink-0">
             <div className="flex items-center justify-between px-2 py-1">
-              <span className="inline-flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-2 min-w-0 relative">
                 <Logo size={24} showText={false} />
                 <span
                   className="text-neutral-900 dark:text-neutral-100"
@@ -920,6 +920,27 @@ function ChatroomPage() {
                   }}
                 >
                   Bot.any
+                </span>
+                {/* 上角标 CHAT：相对 logo 文字右上角定位（方案 E 渐变绿） */}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: '0px',
+                    right: '-39px',
+                    fontSize: '9px',
+                    fontWeight: 700,
+                    letterSpacing: '0.04em',
+                    lineHeight: 1,
+                    whiteSpace: 'nowrap',
+                    userSelect: 'none',
+                    padding: '3px 5px',
+                    borderRadius: '4px',
+                    background: 'linear-gradient(135deg, #66bb6a, #388e3c)',
+                    color: '#fff',
+                  }}
+                >
+                  CHAT
                 </span>
               </span>
               <div className="flex items-center gap-1 flex-shrink-0">
