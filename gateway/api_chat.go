@@ -291,4 +291,8 @@ func apiChat(mx ...*http.ServeMux) {
 			param.New[int]("timeout").WithHelp("等待秒数（服务端截断到 30）"),
 		).WithActions(handleChatWait).WithHelp("长轮询等待新消息通知"),
 	), mx...)
+
+	hap.Register(api.New("/api/chat/bootstrap").WithHandlers(
+		handler.GET().WithActions(handleChatBootstrap).WithHelp("chatroom API 使用说明（Bearer 鉴权，供 agent 接入自描述）"),
+	), mx...)
 }
