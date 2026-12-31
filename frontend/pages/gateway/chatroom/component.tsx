@@ -466,7 +466,12 @@ function ChatroomPage() {
         try {
           const res = await chatWait(30, ac.signal);
           if (stoppedRef.current) return;
-          const events: ChatWaitEvent[] = res.channels ?? [];
+          const all: ChatWaitEvent[] = res.channels ?? [];
+          // 多 participant 后端：事件带 participant 字段，只处理属于当前身份的（人类会话恒等于自己）。
+          const myUuid = meRef.current?.uuid;
+          const events = myUuid
+            ? all.filter((e) => !e.participant || e.participant === myUuid)
+            : all;
           if (events.length > 0) {
             await refreshChannels();
             const activeId = activeChannelIdRef.current;

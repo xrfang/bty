@@ -48,6 +48,8 @@ export interface ChatMessagesPage {
 export interface ChatWaitEvent {
   channel: string;
   max_id: number;
+  // 命中的 participant（多 participant 后端：一个 agent 可拥有多个角色，事件按角色下发）。
+  participant: string;
 }
 
 // ChatApiError 带 reason（仅 401 有），供调用方区分 not_registered 与 no_session。
