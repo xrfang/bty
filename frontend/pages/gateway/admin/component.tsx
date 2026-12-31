@@ -313,7 +313,7 @@ function AgentCard({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-lg shadow p-4 pl-5 ${
+      className={`relative rounded-lg shadow p-4 pl-5 ${
         ext
           ? 'bg-white dark:bg-neutral-900 border border-dashed border-indigo-400 dark:border-indigo-600'
           : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800'
@@ -321,7 +321,7 @@ function AgentCard({
     >
       {/* 左侧色条：emerald=内部，indigo=外部 */}
       <div
-        className={`absolute left-0 top-0 bottom-0 w-1.5 ${ext ? 'bg-indigo-500' : 'bg-emerald-500'}`}
+        className={`absolute left-0 top-0 bottom-0 w-1.5 rounded-l-lg ${ext ? 'bg-indigo-500' : 'bg-emerald-500'}`}
       />
       <div className="absolute top-2 right-2" ref={menuRef} onClick={(e) => e.stopPropagation()}>
         <button
@@ -333,7 +333,7 @@ function AgentCard({
           <ThreeDotsIcon />
         </button>
         {menuOpen && (
-          <div className="absolute right-0 top-full mt-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg py-1 z-10 w-40">
+          <div className="absolute right-0 top-full mt-1 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-lg shadow-lg py-1 z-20 w-40">
             {ext ? (
               <button
                 type="button"
