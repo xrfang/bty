@@ -457,6 +457,50 @@ func TestChatCreateChannelAutoMember(t *testing.T) {
 	}
 }
 
+// TestChatCreateChannelInvite 验证创建频道时 invite 静默加成员、去重、不存在的 uuid 返回 400。
+func TestChatCreateChannelInvite(t *testing.T) {
+	e := newChatTestEnv(t)
+	alice := e.createHuman("agent1", "alice", "小林")
+	bob := e.createHuman("agent1", "bob", "阿波")
+	aliceCookie := e.humanCookie(alice, "agent1", "alice")
+
+	// 注册 bob 的 waiter，验证邀请不触发 wait 通知。
+	waiter := chatDispatch.register([]string{bob})
+	defer chatDispatch.unregister(waiter)
+
+	resp := e.req(http.MethodPost, "/api/chat/channels", map[string]any{
+		"name":   "邀请频道",
+		"invite": []string{bob, bob, "  "},
+	}, aliceCookie, "")
+	if resp.Code != 200 {
+		t.Fatalf("带 invite 创建频道应 200，实际 %d: %s", resp.Code, resp.Mesg)
+	}
+	var ch struct {
+		ID          string `json:"id"`
+		MemberCount int64  `json:"member_count"`
+	}
+	json.Unmarshal(resp.Data, &ch)
+	if ch.MemberCount != 2 {
+		t.Fatalf("成员数应为 2（创建者 + bob），实际 %d", ch.MemberCount)
+	}
+	if !chatChannelMemberSet(ch.ID)[bob] {
+		t.Fatal("被邀请者应成为成员")
+	}
+	select {
+	case ev := <-waiter.ch:
+		t.Fatalf("邀请不应触发 wait 通知，实际收到 %+v", ev)
+	default:
+	}
+
+	// 不存在的 uuid 应 400。
+	if r := e.req(http.MethodPost, "/api/chat/channels", map[string]any{
+		"name":   "坏邀请",
+		"invite": []string{uuid.NewV4().String()},
+	}, aliceCookie, ""); r.Code != 400 {
+		t.Fatalf("邀请不存在的 uuid 应 400，实际 %d", r.Code)
+	}
+}
+
 // TestChatNoACL 验证无 ACL：非成员可读可写任意频道。
 func TestChatNoACL(t *testing.T) {
 	e := newChatTestEnv(t)
@@ -651,6 +695,59 @@ func TestChatChannelListOrder(t *testing.T) {
 	// 空频道 last_time 用 created。
 	if cl.Channels[1].ID != ch2 || cl.Channels[1].MaxSeq != 0 || cl.Channels[1].LastTime != cl.Channels[1].Created {
 		t.Fatalf("空频道字段不符: %+v", cl.Channels[1])
+	}
+}
+
+// TestChatChannelListVisibility 验证频道列表只返回我加入的频道：非成员看不到，被 invite 后可见。
+func TestChatChannelListVisibility(t *testing.T) {
+	e := newChatTestEnv(t)
+	alice := e.createHuman("agent1", "alice", "小林")
+	bob := e.createHuman("agent1", "bob", "阿波")
+	aliceCookie := e.humanCookie(alice, "agent1", "alice")
+	bobCookie := e.humanCookie(bob, "agent1", "bob")
+
+	// alice 建频道，未邀请 bob。
+	ch1 := e.createChannel(aliceCookie, "私密频道", "")
+	// bob 不是成员，列表应为空。
+	listChannels := func(cookie string) []chatChannel {
+		resp := e.req(http.MethodGet, "/api/chat/channels", nil, cookie, "")
+		if resp.Code != 200 {
+			t.Fatalf("频道列表应 200，实际 %d: %s", resp.Code, resp.Mesg)
+		}
+		var cl struct {
+			Channels []chatChannel `json:"channels"`
+		}
+		json.Unmarshal(resp.Data, &cl)
+		return cl.Channels
+	}
+	if got := listChannels(bobCookie); len(got) != 0 {
+		t.Fatalf("非成员不应看到频道，实际 %+v", got)
+	}
+	if got := listChannels(aliceCookie); len(got) != 1 || got[0].ID != ch1 {
+		t.Fatalf("创建者应看到自己的频道，实际 %+v", got)
+	}
+
+	// alice 再建一个频道并 invite bob。
+	resp := e.req(http.MethodPost, "/api/chat/channels", map[string]any{
+		"name":   "邀请可见",
+		"invite": []string{bob},
+	}, aliceCookie, "")
+	if resp.Code != 200 {
+		t.Fatalf("带 invite 创建频道应 200，实际 %d: %s", resp.Code, resp.Mesg)
+	}
+	var ch2 struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(resp.Data, &ch2)
+
+	// bob 现在只看到被邀请的那个频道。
+	got := listChannels(bobCookie)
+	if len(got) != 1 || got[0].ID != ch2.ID {
+		t.Fatalf("被邀请后应只看到邀请频道 %s，实际 %+v", ch2.ID, got)
+	}
+	// alice 看到两个频道。
+	if got := listChannels(aliceCookie); len(got) != 2 {
+		t.Fatalf("创建者应看到 2 个频道，实际 %d", len(got))
 	}
 }
 
@@ -1314,5 +1411,73 @@ func TestChatWaitMultiParticipantPerRole(t *testing.T) {
 	// 角色二被触发 → 事件 participant 必须是 p2。
 	if ev := waitOnce(ch2, p2); ev.Channel != ch2 || ev.Participant != p2 {
 		t.Fatalf("角色二事件不符: %+v", ev)
+	}
+}
+
+// TestChatOnline 验证在线用户 API：在线 = 正在 wait（含自己）、去重、字段完整、limit 截断、鉴权。
+func TestChatOnline(t *testing.T) {
+	e := newChatTestEnv(t)
+	alice := e.createHuman("agent1", "alice", "小林")
+	aliceCookie := e.humanCookie(alice, "agent1", "alice")
+	// 一个 agent 角色 participant（owner 非空）。
+	agentP := uuid.NewV4().String()
+	dbop.Exec(e.db, `INSERT INTO participants (uuid, owner, auth_agent, auth_login, nickname) VALUES (?,?,NULL,NULL,?)`,
+		agentP, "agent1", "小助手")
+
+	// 无 waiter 时在线为空。
+	resp := e.req(http.MethodGet, "/api/chat/online", nil, aliceCookie, "")
+	if resp.Code != 200 {
+		t.Fatalf("在线用户应 200，实际 %d: %s", resp.Code, resp.Mesg)
+	}
+	var empty struct {
+		Count int              `json:"count"`
+		Users []chatOnlineUser `json:"users"`
+	}
+	json.Unmarshal(resp.Data, &empty)
+	if empty.Count != 0 || len(empty.Users) != 0 {
+		t.Fatalf("无 waiter 时在线应为空: %+v", empty)
+	}
+
+	// 注册两个 waiter（alice 重复出现在两个 waiter 中，验证去重）。
+	w1 := chatDispatch.register([]string{alice})
+	defer chatDispatch.unregister(w1)
+	w2 := chatDispatch.register([]string{alice, agentP})
+	defer chatDispatch.unregister(w2)
+
+	resp = e.req(http.MethodGet, "/api/chat/online", nil, aliceCookie, "")
+	if resp.Code != 200 {
+		t.Fatalf("在线用户应 200，实际 %d: %s", resp.Code, resp.Mesg)
+	}
+	var got struct {
+		Count int              `json:"count"`
+		Users []chatOnlineUser `json:"users"`
+	}
+	json.Unmarshal(resp.Data, &got)
+	if got.Count != 2 || len(got.Users) != 2 {
+		t.Fatalf("在线应含 alice 与 agentP（去重，含自己）: %+v", got)
+	}
+	byUUID := map[string]chatOnlineUser{}
+	for _, u := range got.Users {
+		byUUID[u.UUID] = u
+	}
+	au, ok := byUUID[alice]
+	if !ok || au.Nickname != "小林" || au.IsAgent || au.Owner != nil || au.Login == nil || *au.Login != "alice" {
+		t.Fatalf("alice 在线字段不符: %+v", au)
+	}
+	pu, ok := byUUID[agentP]
+	if !ok || pu.Nickname != "小助手" || !pu.IsAgent || pu.Owner == nil || *pu.Owner != "agent1" || pu.Login != nil {
+		t.Fatalf("agentP 在线字段不符: %+v", pu)
+	}
+
+	// limit 截断。
+	resp = e.req(http.MethodGet, "/api/chat/online?limit=1", nil, aliceCookie, "")
+	json.Unmarshal(resp.Data, &got)
+	if got.Count != 1 || len(got.Users) != 1 {
+		t.Fatalf("limit=1 应只返回 1 个用户: %+v", got)
+	}
+
+	// 无会话应 401。
+	if r := e.req(http.MethodGet, "/api/chat/online", nil, "", ""); r.Code != 401 {
+		t.Fatalf("无会话应 401，实际 %d", r.Code)
 	}
 }

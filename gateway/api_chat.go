@@ -60,15 +60,16 @@ func handleChatMe(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 	})
 }
 
-// handleChatChannelsList 列出全部频道（按最后活跃时间倒序，不分页）。
+// handleChatChannelsList 列出我（请求指定的 participant）已加入的频道（按最后活跃时间倒序，不分页）。
 func handleChatChannelsList(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
-	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
+	id, ae := resolveChatIdentity(r, chatParticipantArg(a))
+	if ae != nil {
 		return ae.reply()
 	}
-	return hap.Reply(http.StatusOK).WithData(map[string]any{"channels": chatListChannels()})
+	return hap.Reply(http.StatusOK).WithData(map[string]any{"channels": chatListChannels(id.UUID)})
 }
 
-// handleChatChannelsCreate 创建频道，创建者自动成为成员。
+// handleChatChannelsCreate 创建频道，创建者自动成为成员；invite 中的参与者静默成为成员（不发通知）。
 func handleChatChannelsCreate(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 	id, ae := resolveChatWriteIdentity(r, chatParticipantArg(a))
 	if ae != nil {
@@ -88,10 +89,27 @@ func handleChatChannelsCreate(a *arg.Args, w http.ResponseWriter, r *http.Reques
 	if utf8.RuneCountInString(memo) > 256 {
 		return hap.Reply(http.StatusBadRequest).WithHelp("频道说明不能超过 256 个字符")
 	}
+	// invite 是 JSON 数组，hap 参数只支持标量，故从 Extras 取（与 mentions 一致）。
+	seen := map[string]bool{id.UUID: true}
+	invite := []string{}
+	for _, u := range a.Extras()["invite"] {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		if !chatParticipantExists(u) {
+			return hap.Reply(http.StatusBadRequest).WithHelp("被邀请的参与者不存在")
+		}
+		invite = append(invite, u)
+	}
 	chID := uuid.NewV4().String()
 	dbop.Exec(gwDB(), `INSERT INTO channels (id, name, memo, created) VALUES (?,?,?,?)`,
 		chID, name, memo, time.Now().Unix())
 	chatAddMember(chID, id.UUID)
+	for _, u := range invite {
+		chatAddMember(chID, u)
+	}
 	return hap.Reply(http.StatusOK).WithData(chatChannelByID(chID))
 }
 
@@ -220,6 +238,25 @@ func handleChatParticipantsCreate(a *arg.Args, w http.ResponseWriter, r *http.Re
 	})
 }
 
+// handleChatOnline 返回当前在线用户（在线 = 正在 wait 长轮询，含自己，limit 默认 100）。
+func handleChatOnline(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
+		return ae.reply()
+	}
+	limit := arg.Get[int](a, "limit")
+	if limit <= 0 {
+		limit = 100
+	}
+	users := chatParticipantsByUUIDs(chatDispatch.onlineParticipants())
+	if len(users) > limit {
+		users = users[:limit]
+	}
+	return hap.Reply(http.StatusOK).WithData(map[string]any{
+		"count": len(users),
+		"users": users,
+	})
+}
+
 // chatWaitTimeout 把 timeout 秒数截断到 [1,30]，缺省/非正取 30。
 func chatWaitTimeout(sec int) time.Duration {
 	if sec <= 0 {
@@ -312,12 +349,12 @@ func apiChat(mx ...*http.ServeMux) {
 	hap.Register(api.New("/api/chat/channels").WithHandlers(
 		handler.GET().WithParams(
 			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
-		).WithActions(handleChatChannelsList).WithHelp("列出全部频道"),
+		).WithActions(handleChatChannelsList).WithHelp("列出我加入的频道"),
 		handler.POST().WithParams(
 			param.New[string]("name").IsRequired().WithHelp("频道名称（trim 后非空，≤32 字符）"),
 			param.New[string]("memo").WithHelp("频道说明（≤256 字符）"),
 			param.New[string]("participant").WithHelp("participant uuid（Bearer 必填）"),
-		).WithActions(handleChatChannelsCreate).WithHelp("创建频道"),
+		).WithActions(handleChatChannelsCreate).WithHelp("创建频道（invite 数组静默加成员）"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/channels/{channelID}/members").WithHandlers(
@@ -359,6 +396,13 @@ func apiChat(mx ...*http.ServeMux) {
 		handler.POST().WithParams(
 			param.New[string]("nickname").IsRequired().WithHelp("角色昵称（≤32 字符）"),
 		).WithActions(handleChatParticipantsCreate).WithHelp("创建 agent 角色 participant（Bearer 鉴权）"),
+	), mx...)
+
+	hap.Register(api.New("/api/chat/online").WithHandlers(
+		handler.GET().WithParams(
+			param.New[int]("limit").WithHelp("条数上限（默认 100）"),
+			param.New[string]("participant").WithHelp("participant uuid（Bearer 可选）"),
+		).WithActions(handleChatOnline).WithHelp("在线用户列表（在线 = 正在 wait）"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/wait").WithHandlers(

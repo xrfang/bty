@@ -83,15 +83,18 @@ func chatChannelByID(id string) *chatChannel {
 	}
 }
 
-// chatListChannels 列出全部频道，按 last_time 倒序（空频道用 created 参与排序）。
-func chatListChannels() []chatChannel {
+// chatListChannels 列出 participantUUID 已加入的频道（显示过滤，非 ACL），
+// 按 last_time 倒序（空频道用 created 参与排序）。
+func chatListChannels(participantUUID string) []chatChannel {
 	rows := dbop.Query(gwDB(), `
 		SELECT c.id, c.name, COALESCE(c.memo,'') AS memo, c.created,
 		       (SELECT COUNT(*) FROM channel_members m WHERE m.channel_id=c.id) AS member_count,
 		       COALESCE((SELECT MAX(seq) FROM channel_messages g WHERE g.channel_id=c.id),0) AS max_seq,
 		       COALESCE((SELECT MAX(created) FROM channel_messages g WHERE g.channel_id=c.id), c.created) AS last_time
 		FROM channels c
-		ORDER BY last_time DESC, c.created DESC`)
+		JOIN channel_members cm ON cm.channel_id=c.id
+		WHERE cm.participant_uuid=?
+		ORDER BY last_time DESC, c.created DESC`, participantUUID)
 	defer rows.Close()
 	out := []chatChannel{}
 	for rows.Next() {
@@ -156,6 +159,48 @@ func chatMaxSeq(channelID string) int64 {
 		return 0
 	}
 	return rec.Int("m")
+}
+
+// chatOnlineUser 是在线用户视图（owner/login 为 null 表示不适用）。
+type chatOnlineUser struct {
+	UUID     string  `json:"uuid"`
+	Nickname string  `json:"nickname"`
+	IsAgent  bool    `json:"is_agent"`
+	Owner    *string `json:"owner"`
+	Login    *string `json:"login"`
+}
+
+// chatParticipantsByUUIDs 按 uuid 集合查参与者展示信息（在线用户 API 用）。
+// 不存在的 uuid 自动忽略；按 nickname, uuid 排序保证输出稳定。
+func chatParticipantsByUUIDs(uuids []string) []chatOnlineUser {
+	out := []chatOnlineUser{}
+	if len(uuids) == 0 {
+		return out
+	}
+	placeholders := strings.Repeat("?, ", len(uuids))
+	placeholders = placeholders[:len(placeholders)-2]
+	args := make([]any, len(uuids))
+	for i, u := range uuids {
+		args[i] = u
+	}
+	rows := dbop.Query(gwDB(), `
+		SELECT uuid, nickname, owner, auth_login FROM participants
+		WHERE uuid IN (`+placeholders+`) ORDER BY nickname, uuid`, args...)
+	defer rows.Close()
+	for rows.Next() {
+		var uuid, nickname string
+		var owner, login *string
+		act.Assert(rows.Scan(&uuid, &nickname, &owner, &login))
+		out = append(out, chatOnlineUser{
+			UUID:     uuid,
+			Nickname: nickname,
+			IsAgent:  owner != nil && *owner != "",
+			Owner:    owner,
+			Login:    login,
+		})
+	}
+	act.Assert(rows.Err())
+	return out
 }
 
 // chatParticipantExists 判断参与者是否存在（提及目标校验）。

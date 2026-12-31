@@ -51,6 +51,24 @@ func (d *chatDispatcher) unregister(w *chatWaiter) {
 	d.mu.Unlock()
 }
 
+// onlineParticipants 返回当前正在 wait 的全部 participant uuid（去重，顺序不定）。
+// 在线 = 正在 wait 长轮询（人类与 Agent 角色同一标准）。
+func (d *chatDispatcher) onlineParticipants() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen := map[string]bool{}
+	out := []string{}
+	for w := range d.waiters {
+		for p := range w.participants {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 // notify 新消息落库后调用：查 channel_members 得到该频道成员，只通知其中在线的等待者。
 // 非阻塞投递（缓冲 1），已满则丢弃——通知只是"有新消息"的提示，客户端会自行拉取。
 func (d *chatDispatcher) notify(channelID string, maxSeq int64) {
