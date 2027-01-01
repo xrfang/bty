@@ -20,7 +20,7 @@ func TestSchemaInitGroups(t *testing.T) {
 	}{
 		{"serve",
 			[]string{"config", "users", "sessions", "session_paths", "escape_audit",
-				"models", "vendors", "token_usage"},
+				"models", "vendors", "token_usage", "chatroom_roles"},
 			[]string{"agents"}},
 		{"gateway",
 			[]string{"config", "agents", "participants", "channels", "channel_members", "channel_messages", "message_mentions"},
@@ -78,7 +78,8 @@ func TestSchemaFSContents(t *testing.T) {
 			"serve/session_paths.sql", "serve/sessions.sql",
 			"serve/skill.sql",
 			"serve/token_usage.sql", "serve/users.sql", "serve/vendors.sql",
-			"serve/scheduled_tasks.sql", "serve/schedule_exec.sql"}},
+			"serve/scheduled_tasks.sql", "serve/schedule_exec.sql",
+			"serve/chatroom_roles.sql"}},
 		{"gateway", []string{"config.sql", "device.sql", "gateway/agents.sql", "gateway/artifacts.sql",
 			"gateway/participants.sql", "gateway/channels.sql", "gateway/channel_members.sql", "gateway/channel_messages.sql",
 			"gateway/message_mentions.sql"}},

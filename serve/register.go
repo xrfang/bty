@@ -34,6 +34,7 @@ func register() {
 		registerArchive()
 		registerEscape()
 		registerScheduledTasks()
+		registerChatroomRoles()
 		registerScheduleExecs()
 		registerSessionParams()
 		registerStatus()

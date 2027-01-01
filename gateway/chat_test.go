@@ -1481,3 +1481,124 @@ func TestChatOnline(t *testing.T) {
 		t.Fatalf("无会话应 401，实际 %d", r.Code)
 	}
 }
+
+// TestChatParticipantsSync 验证 PUT /api/chat/participants/sync 的声明式全量对账：
+// 首次建行、改名更新、删角色连带清 channel_members（历史消息保留）、
+// 不碰 owner != agentName 的行、非法条目跳过并报告、无 key 401。
+func TestChatParticipantsSync(t *testing.T) {
+	e := newChatTestEnv(t)
+	e.addAgent("agentA", "keyA")
+	e.addAgent("agentB", "keyB")
+
+	// 无 key → 401。
+	if r := e.req(http.MethodPut, "/api/chat/participants/sync",
+		map[string]any{"participants": []map[string]any{}}, "", ""); r.Code != 401 {
+		t.Fatalf("无 key 应 401，实际 %d", r.Code)
+	}
+
+	// agentB 名下已有角色（不应被 agentA 的同步触碰）。
+	bUUID := uuid.NewV4().String()
+	dbop.Exec(e.db, `INSERT INTO participants (uuid, owner, auth_agent, auth_login, nickname) VALUES (?,?,NULL,NULL,?)`,
+		bUUID, "agentB", "B 的角色")
+	// 人类参与者（owner IS NULL），也不应被触碰。
+	hUUID := e.createHuman("agentA", "alice", "小林")
+
+	p1 := uuid.NewV4().String()
+	p2 := uuid.NewV4().String()
+
+	type syncResp struct {
+		Created int `json:"created"`
+		Updated int `json:"updated"`
+		Deleted int `json:"deleted"`
+		Skipped []struct {
+			UUID   string `json:"uuid"`
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+	}
+	doSync := func(items []map[string]any) syncResp {
+		t.Helper()
+		r := e.req(http.MethodPut, "/api/chat/participants/sync",
+			map[string]any{"participants": items}, "", "keyA")
+		if r.Code != 200 {
+			t.Fatalf("同步失败: code=%d mesg=%s", r.Code, r.Mesg)
+		}
+		var sr syncResp
+		if err := json.Unmarshal(r.Data, &sr); err != nil {
+			t.Fatalf("解析同步响应失败: %v; data=%s", err, r.Data)
+		}
+		return sr
+	}
+
+	// 1) 首次同步：建两行。
+	sr := doSync([]map[string]any{
+		{"uuid": p1, "nickname": "角色一"},
+		{"uuid": p2, "nickname": "角色二"},
+	})
+	if sr.Created != 2 || sr.Updated != 0 || sr.Deleted != 0 || len(sr.Skipped) != 0 {
+		t.Fatalf("首次同步结果不符: %+v", sr)
+	}
+	var nick string
+	if err := e.db.QueryRow(`SELECT nickname FROM participants WHERE uuid=? AND owner='agentA'`, p1).Scan(&nick); err != nil || nick != "角色一" {
+		t.Fatalf("p1 应已创建且 nickname=角色一: err=%v nick=%q", err, nick)
+	}
+
+	// p1 建频道并发消息，供后续验证删角色连带清成员、保留消息。
+	cr := e.req(http.MethodPost, "/api/chat/channels",
+		map[string]any{"name": "频道一", "participant": p1}, "", "keyA")
+	if cr.Code != 200 {
+		t.Fatalf("创建频道失败: code=%d mesg=%s", cr.Code, cr.Mesg)
+	}
+	var ch struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(cr.Data, &ch)
+	mr := e.req(http.MethodPost, "/api/chat/channels/"+ch.ID+"/messages",
+		map[string]any{"uuid": newMsgUUID(), "content": "历史消息", "participant": p1}, "", "keyA")
+	if mr.Code != 200 {
+		t.Fatalf("发消息失败: code=%d mesg=%s", mr.Code, mr.Mesg)
+	}
+
+	// 2) 改名 p2，删除 p1（清单只留 p2）。
+	sr = doSync([]map[string]any{
+		{"uuid": p2, "nickname": "角色二改"},
+	})
+	if sr.Created != 0 || sr.Updated != 1 || sr.Deleted != 1 || len(sr.Skipped) != 0 {
+		t.Fatalf("改名+删除同步结果不符: %+v", sr)
+	}
+	if err := e.db.QueryRow(`SELECT nickname FROM participants WHERE uuid=?`, p2).Scan(&nick); err != nil || nick != "角色二改" {
+		t.Fatalf("p2 昵称应更新为角色二改: err=%v nick=%q", err, nick)
+	}
+	var cnt int
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM participants WHERE uuid=?`, p1).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("p1 应已删除: err=%v cnt=%d", err, cnt)
+	}
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM channel_members WHERE participant_uuid=?`, p1).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("p1 的 channel_members 应连带删除: err=%v cnt=%d", err, cnt)
+	}
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM channel_messages WHERE channel_id=?`, ch.ID).Scan(&cnt); err != nil || cnt != 1 {
+		t.Fatalf("历史消息应保留: err=%v cnt=%d", err, cnt)
+	}
+
+	// 3) 不碰 owner != agentA 的行：agentB 的角色与人类参与者仍在。
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM participants WHERE uuid=? AND owner='agentB'`, bUUID).Scan(&cnt); err != nil || cnt != 1 {
+		t.Fatalf("agentB 的角色不应被触碰: err=%v cnt=%d", err, cnt)
+	}
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM participants WHERE uuid=?`, hUUID).Scan(&cnt); err != nil || cnt != 1 {
+		t.Fatalf("人类参与者不应被触碰: err=%v cnt=%d", err, cnt)
+	}
+
+	// 4) 非法条目跳过并报告；占用他人 uuid 也跳过。
+	badNick := uuid.NewV4().String()
+	sr = doSync([]map[string]any{
+		{"uuid": p2, "nickname": "角色二改"}, // 未变，不计 updated
+		{"uuid": "not-a-uuid", "nickname": "非法"},
+		{"uuid": badNick, "nickname": ""},
+		{"uuid": bUUID, "nickname": "抢占"},
+	})
+	if sr.Created != 0 || sr.Updated != 0 || sr.Deleted != 0 || len(sr.Skipped) != 3 {
+		t.Fatalf("非法条目应跳过并报告 3 条: %+v", sr)
+	}
+	if err := e.db.QueryRow(`SELECT nickname FROM participants WHERE uuid=? AND owner='agentB'`, bUUID).Scan(&nick); err != nil || nick != "B 的角色" {
+		t.Fatalf("agentB 角色昵称不应被抢占修改: err=%v nick=%q", err, nick)
+	}
+}

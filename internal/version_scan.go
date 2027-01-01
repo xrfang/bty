@@ -74,12 +74,12 @@ func VersionRank(v string) int {
 	if strings.HasPrefix(v, "V") {
 		// 旧格式 V<num>.<hash>
 		rest := v[1:]
-		dot := strings.Index(rest, ".")
-		if dot < 0 {
+		before, _, ok := strings.Cut(rest, ".")
+		if !ok {
 			return 0
 		}
 		n := 0
-		for _, c := range rest[:dot] {
+		for _, c := range before {
 			if c < '0' || c > '9' {
 				return 0
 			}

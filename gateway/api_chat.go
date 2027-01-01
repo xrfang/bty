@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -238,6 +239,89 @@ func handleChatParticipantsCreate(a *arg.Args, w http.ResponseWriter, r *http.Re
 	})
 }
 
+// chatParticipantSyncItem 是同步端点请求体中的单条角色声明。
+type chatParticipantSyncItem struct {
+	UUID     string `json:"uuid"`
+	Nickname string `json:"nickname"`
+}
+
+// handleChatParticipantsSync 声明式全量对账 agent 名下角色（Bearer 鉴权）。
+// 以请求清单为准：清单有库无 → 建；都有且昵称变 → 改；库有清单无 → 删
+// （连带清 channel_members，历史消息与 mentions 保留）。非法条目跳过并在 skipped 中报告。
+func handleChatParticipantsSync(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
+	agentName := authAgentByKey(gwDB(), r)
+	if agentName == "" {
+		return hap.Reply(http.StatusUnauthorized).WithHelp("API Key 无效")
+	}
+	var items []chatParticipantSyncItem
+	if raw := strings.TrimSpace(a.Extra("participants")); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			return hap.Reply(http.StatusBadRequest).WithHelp("participants 格式非法")
+		}
+	}
+	// 该 agent 名下现有角色：uuid -> nickname。
+	existing := map[string]string{}
+	rows := dbop.Query(gwDB(), `SELECT uuid, nickname FROM participants WHERE owner=?`, agentName)
+	defer rows.Close()
+	for rows.Next() {
+		var u, nick string
+		if err := rows.Scan(&u, &nick); err != nil {
+			return hap.Reply(http.StatusInternalServerError).WithHelp(err.Error())
+		}
+		existing[u] = nick
+	}
+	created, updated, deleted := 0, 0, 0
+	skipped := []map[string]any{}
+	seen := map[string]bool{}
+	for _, it := range items {
+		u := strings.TrimSpace(it.UUID)
+		nick := strings.TrimSpace(it.Nickname)
+		if !isUUIDv4(u) {
+			skipped = append(skipped, map[string]any{"uuid": u, "reason": "uuid 缺失或格式非法"})
+			continue
+		}
+		if msg := validateNickname(nick); msg != "" {
+			skipped = append(skipped, map[string]any{"uuid": u, "reason": msg})
+			continue
+		}
+		if seen[u] {
+			skipped = append(skipped, map[string]any{"uuid": u, "reason": "uuid 重复"})
+			continue
+		}
+		seen[u] = true
+		if oldNick, ok := existing[u]; ok {
+			if oldNick != nick {
+				dbop.Exec(gwDB(), `UPDATE participants SET nickname=? WHERE uuid=? AND owner=?`, nick, u, agentName)
+				updated++
+			}
+			continue
+		}
+		// uuid 可能已被他人（其他 owner 或人类）占用，不能抢占。
+		if chatParticipantExists(u) {
+			skipped = append(skipped, map[string]any{"uuid": u, "reason": "uuid 已被占用"})
+			continue
+		}
+		dbop.Exec(gwDB(),
+			`INSERT INTO participants (uuid, owner, auth_agent, auth_login, nickname) VALUES (?,?,NULL,NULL,?)`,
+			u, agentName, nick)
+		created++
+	}
+	for u := range existing {
+		if seen[u] {
+			continue
+		}
+		dbop.Exec(gwDB(), `DELETE FROM participants WHERE uuid=? AND owner=?`, u, agentName)
+		dbop.Exec(gwDB(), `DELETE FROM channel_members WHERE participant_uuid=?`, u)
+		deleted++
+	}
+	return hap.Reply(http.StatusOK).WithData(map[string]any{
+		"created": created,
+		"updated": updated,
+		"deleted": deleted,
+		"skipped": skipped,
+	})
+}
+
 // handleChatOnline 返回当前在线用户（在线 = 正在 wait 长轮询，含自己，limit 默认 100）。
 func handleChatOnline(a *arg.Args, w http.ResponseWriter, r *http.Request) any {
 	if _, ae := resolveChatIdentity(r, chatParticipantArg(a)); ae != nil {
@@ -283,7 +367,7 @@ func chatWaitParticipants(a *arg.Args, r *http.Request) ([]string, *chatAuthErr)
 		}
 		seen := map[string]bool{}
 		list := []string{}
-		for _, u := range strings.Split(raw, ",") {
+		for u := range strings.SplitSeq(raw, ",") {
 			u = strings.TrimSpace(u)
 			if u == "" || seen[u] {
 				continue
@@ -396,6 +480,10 @@ func apiChat(mx ...*http.ServeMux) {
 		handler.POST().WithParams(
 			param.New[string]("nickname").IsRequired().WithHelp("角色昵称（≤32 字符）"),
 		).WithActions(handleChatParticipantsCreate).WithHelp("创建 agent 角色 participant（Bearer 鉴权）"),
+	), mx...)
+
+	hap.Register(api.New("/api/chat/participants/sync").WithHandlers(
+		handler.New(http.MethodPut).WithActions(handleChatParticipantsSync).WithHelp("声明式全量同步 agent 名下角色（Bearer 鉴权）"),
 	), mx...)
 
 	hap.Register(api.New("/api/chat/online").WithHandlers(

@@ -55,6 +55,7 @@ func Handler(ctx context.Context, cmd *cli.Command) (err error) {
 	chatlog("server started", "port", port, "workdir", workDir)
 	selfAgentName = loadAgentConfig(cf.DB(), "agent.name")
 	startGatewayClient(cf.DB())
+	startChatRoleSync(cf.DB())
 	startSelfUpdateCheck(cf.DB())
 	// 归档索引库是纯缓存：装载并校验内置结构，不符会被删库重建；重建后立刻后台对账回填。
 	if rebuilt := initArchiveIndex(); rebuilt {

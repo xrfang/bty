@@ -1,5 +1,5 @@
 // 聊天室角色管理界面（设置页「聊天室角色」tab）。
-// 仅界面：角色数据暂为本地占位，待 §10.1 后端接入后替换为接口调用。
+// 角色数据走 serve /api/chatroom-roles 接口。
 import { useEffect, useMemo, useState } from 'react';
 import { PlusCircleIcon, RobotIcon, SearchIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,16 @@ import type { ReasoningValue } from '@/components/ui/model-params-panel';
 import type { PickerModel } from '@/components/ui/model-picker';
 import { useActiveModels } from '@/hooks/api-queries';
 import { useEscape } from '@/hooks/use-escape';
-import { getChatParams } from '@/lib/api';
+import {
+  type ChatRole,
+  type ChatRoleInput,
+  createChatRole,
+  deleteChatRole,
+  getChatParams,
+  listChatRoles,
+  setChatRoleEnabled,
+  updateChatRole,
+} from '@/lib/api';
 import {
   ConfirmModal,
   PanelHeader,
@@ -19,70 +28,27 @@ import {
   usePanelNotice,
 } from './panel-common';
 
-// 角色：对应聊天室里的一个参与者，Agent 在后台以该身份收发消息。
-export interface ChatRole {
-  id: string;
-  nickname: string;
-  // 一句话说明：展示在名称后的括号里（移动端不显示），也参与搜索。
-  description: string;
-  // 模型：必须显式指定（没有“默认模型”这回事）。
-  model: { vendor: string; name: string } | null;
-  temperature: number;
-  reasoning: ReasoningValue;
-  prompt: string;
-  owner: string;
-  mine: boolean;
-  enabled: boolean;
-}
-
 // 模型展示文案：「供应商 / 模型名」；未选时给占位。
 function modelLabel(r: ChatRole): string {
   return r.model ? `${r.model.vendor} / ${r.model.name}` : '未设置';
 }
 
+// 把角色草稿转成后端表单字段（模型拆成 vendor/name）。
+function toRoleInput(r: ChatRole): ChatRoleInput {
+  return {
+    nickname: r.nickname,
+    description: r.description,
+    model_vendor: r.model?.vendor ?? '',
+    model_name: r.model?.name ?? '',
+    temperature: r.temperature,
+    reasoning: r.reasoning,
+    prompt: r.prompt,
+  };
+}
+
 // 名称排序：用 ICU 的 zh 排序规则（中文按拼音、拉丁字母按字母序），
 // 不引入自建拼音表，中英文用户共用同一规则。
 const NAME_COLLATOR = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
-
-// 占位数据（仅界面阶段）：待后端接口就绪后删除。
-const SEED_ROLES: ChatRole[] = [
-  {
-    id: 'r1',
-    nickname: '产品助理',
-    description: '盯需求与排期',
-    model: { vendor: '阶跃星辰', name: 'deepseek-v4.1-flash' },
-    temperature: 0.5,
-    reasoning: 'low',
-    prompt: '你是团队里的产品助理，只在被 @ 或话题与你相关时回复，回复简洁，不超过 3 句。',
-    owner: '林',
-    mine: true,
-    enabled: true,
-  },
-  {
-    id: 'r2',
-    nickname: '代码审查员',
-    description: '把关提交质量',
-    model: { vendor: '阶跃星辰', name: 'step-5' },
-    temperature: 0.5,
-    reasoning: 'medium',
-    prompt: '',
-    owner: '林',
-    mine: true,
-    enabled: false,
-  },
-  {
-    id: 'r3',
-    nickname: '运维值班',
-    description: '盯部署与告警',
-    model: { vendor: 'OpenCode', name: 'hy4-flash' },
-    temperature: 0.5,
-    reasoning: 'low',
-    prompt: '关注部署与告警，发现异常时 @ 相关负责人。',
-    owner: '王',
-    mine: false,
-    enabled: true,
-  },
-];
 
 // 开关：用于启用/停用角色。
 function Toggle({
@@ -148,8 +114,8 @@ function RolePanel({
   pickerModels: PickerModel[];
   paramDefaults: { temperature: number; reasoning: ReasoningValue };
   onClose: () => void;
-  onSaved: (role: ChatRole) => void;
-  onDeleted: (id: string) => void;
+  onSaved: (role: ChatRole) => Promise<void>;
+  onDeleted: (id: string) => Promise<void>;
 }) {
   const isNew = !item;
   const [nickname, setNickname] = useState(item?.nickname ?? '');
@@ -167,6 +133,7 @@ function RolePanel({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const { notice, setNotice, clearNotice } = usePanelNotice();
+  const [saving, setSaving] = useState(false);
   const anyModalOpen = deleteOpen || closeConfirmOpen;
 
   const baseNick = item?.nickname ?? '';
@@ -196,7 +163,8 @@ function RolePanel({
     onClose();
   };
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     const name = nickname.trim();
     if (!name) {
       setNotice('error', '请填写昵称');
@@ -207,26 +175,37 @@ function RolePanel({
       return;
     }
     clearNotice();
-    onSaved({
-      id: item?.id ?? `new-${Date.now()}`,
-      nickname: name,
-      description: description.trim(),
-      model,
-      temperature,
-      reasoning,
-      prompt: prompt.trim(),
-      owner: item?.owner ?? '我',
-      mine: true,
-      enabled,
-    });
-    setNotice('success', '已保存');
+    setSaving(true);
+    try {
+      await onSaved({
+        id: item?.id ?? '',
+        nickname: name,
+        description: description.trim(),
+        model,
+        temperature,
+        reasoning,
+        prompt: prompt.trim(),
+        owner: item?.owner ?? '',
+        mine: true,
+        enabled,
+      });
+      setNotice('success', '已保存');
+    } catch (e: any) {
+      setNotice('error', e?.mesg || '保存失败');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!item) return;
     setDeleteOpen(false);
-    onDeleted(item.id);
-    onClose();
+    try {
+      await onDeleted(item.id);
+      onClose();
+    } catch (e: any) {
+      setNotice('error', e?.mesg || '删除失败');
+    }
   };
 
   useEscape(() => {
@@ -346,7 +325,7 @@ function RolePanel({
               <Button variant="outline" size="sm" onClick={requestClose}>
                 取消
               </Button>
-              <Button size="sm" onClick={save}>
+              <Button size="sm" onClick={save} disabled={saving}>
                 {isNew ? '创建' : '保存'}
               </Button>
             </div>
@@ -388,11 +367,12 @@ function RolePanel({
 
 // 聊天室角色 tab：列表 + 右侧滑入的编辑面板。
 export function ChatroomRolesTab() {
-  const [roles, setRoles] = useState<ChatRole[]>(SEED_ROLES);
+  const [roles, setRoles] = useState<ChatRole[]>([]);
   const [query, setQuery] = useState('');
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelShown, setPanelShown] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { notice, setNotice, clearNotice } = usePanelNotice();
 
   const selected = roles.find((r) => r.id === selectedId) ?? null;
 
@@ -426,6 +406,21 @@ export function ChatroomRolesTab() {
       stale = true;
     };
   }, []);
+
+  // 挂载时拉取角色列表。
+  useEffect(() => {
+    let stale = false;
+    listChatRoles()
+      .then((list) => {
+        if (!stale) setRoles(list);
+      })
+      .catch((e: { mesg?: string }) => {
+        if (!stale) setNotice('error', e?.mesg || '加载角色失败');
+      });
+    return () => {
+      stale = true;
+    };
+  }, [setNotice]);
 
   // 面板打开后延迟一帧置位 shown，触发从右滑入的过渡动画。
   useEffect(() => {
@@ -464,27 +459,39 @@ export function ChatroomRolesTab() {
 
   const closePanel = () => setPanelOpen(false);
 
-  const onSaved = (role: ChatRole) => {
+  const onSaved = async (role: ChatRole) => {
+    const input = toRoleInput(role);
+    const saved = role.id ? await updateChatRole(role.id, input) : await createChatRole(input);
     setRoles((prev) => {
-      const exists = prev.some((r) => r.id === role.id);
-      return exists ? prev.map((r) => (r.id === role.id ? role : r)) : [role, ...prev];
+      const exists = prev.some((r) => r.id === saved.id);
+      return exists ? prev.map((r) => (r.id === saved.id ? saved : r)) : [saved, ...prev];
     });
-    if (!selectedId) setSelectedId(role.id);
+    if (!selectedId) setSelectedId(saved.id);
   };
 
-  const onDeleted = (id: string) => {
+  const onDeleted = async (id: string) => {
+    await deleteChatRole(id);
     setRoles((prev) => prev.filter((r) => r.id !== id));
     setSelectedId(null);
   };
 
-  const toggleEnabled = (id: string, enabled: boolean) => {
-    setRoles((prev) => prev.map((r) => (r.id === id && r.mine ? { ...r, enabled } : r)));
+  const toggleEnabled = async (id: string, enabled: boolean) => {
+    const target = roles.find((r) => r.id === id);
+    if (!target?.mine) return;
+    setRoles((prev) => prev.map((r) => (r.id === id ? { ...r, enabled } : r)));
+    try {
+      await setChatRoleEnabled(id, enabled);
+    } catch (e: any) {
+      setRoles((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !enabled } : r)));
+      setNotice('error', e?.mesg || '操作失败');
+    }
   };
 
   const ownerLabel = (r: ChatRole) => (r.mine ? '我' : r.owner);
 
   return (
     <div className="h-full flex flex-col min-h-0">
+      <PanelNoticeBar notice={notice} onDismiss={clearNotice} />
       <p className="flex-shrink-0 mb-5 text-sm text-neutral-600 dark:text-neutral-400">
         每个角色对应聊天室里的一个参与者，Agent 在后台以该身份收发消息。
       </p>
