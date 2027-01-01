@@ -472,15 +472,18 @@ export function PanelShell({
   shown,
   onRequestClose,
   children,
+  widthClass = 'md:w-[min(92vw,880px)]',
 }: {
   shown: boolean;
   onRequestClose: () => void;
   children: ReactNode;
+  // 面板宽度（仅 md+ 生效）：默认与 pref/skill 一致，调用方可按内容密度覆盖
+  widthClass?: string;
 }) {
   return (
     <div className="fixed inset-0 z-[60] bg-black/45" onClick={onRequestClose}>
       <div
-        className={`absolute top-0 right-0 h-full w-full md:w-[min(92vw,880px)] bg-[#fbfaf7] dark:bg-neutral-900 shadow-[-12px_0_40px_rgba(0,0,0,0.35)] flex flex-col transition-transform duration-200 ${
+        className={`absolute top-0 right-0 h-full w-full ${widthClass} bg-[#fbfaf7] dark:bg-neutral-900 shadow-[-12px_0_40px_rgba(0,0,0,0.35)] flex flex-col transition-transform duration-200 ${
           shown ? 'translate-x-0' : 'translate-x-full'
         }`}
         onClick={(e) => e.stopPropagation()}

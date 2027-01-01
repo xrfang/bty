@@ -10,6 +10,7 @@ import { MOBILE_BREAKPOINT } from '@/lib/layout';
 import { AccountTab } from './account-tab';
 import { ArchiveTab } from './archive-tab';
 import { ChatParamsTab } from './chat-params-tab';
+import { ChatroomRolesTab } from './chatroom-roles-tab';
 import { HealthTab } from './health-tab';
 import { KeysTab } from './keys-tab';
 import { LLMTab } from './llm-tab';
@@ -56,6 +57,7 @@ const TAB_GROUPS: TabGroup[] = [
       },
       { id: 'keys', label: '工具配置', adminOnly: true },
       { id: 'skills', label: '技能与偏好' },
+      { id: 'chatroom-roles', label: '聊天室角色' },
     ],
   },
   {
@@ -315,6 +317,7 @@ export default function SettingsPage() {
           {activeTab === 'model-select' && <ModelSelectTab />}
           {activeTab === 'keys' && <KeysTab />}
           {activeTab === 'skills' && <SkillTab />}
+          {activeTab === 'chatroom-roles' && <ChatroomRolesTab />}
           {/* Mock 评审用，选定方案后移除 */}
           {activeTab === 'register' && <SystemTab />}
           {activeTab === 'health' && (
