@@ -23,6 +23,7 @@
 | `close-before-open` | 准备 task_new 开新任务、且当前存在未关闭任务时使用（换版本废弃旧任务 / A 类产出 B 类两种场景）；当前无活动任务时不用 |
 | `coding-workflow` | 开始任何编码/改代码工作前使用，按六步流程执行；纯问答、文档撰写、非代码改动不用 |
 | `comment-rules` | 要在代码中写注释或评审注释时使用；不涉及注释的改动不用 |
+| `frontend-ui-rules` | 新增或修改前端界面（tsx）时使用；纯后端改动不用 |
 | `git-discipline` | 任何涉及 git 写操作（commit/push/分支/staging）的请示、执行或授权判断时使用；只读 git 操作不用 |
 | `grill-discipline` | 用户提出想法/方案/计划需要评审可行性、或进入 grill-me 问答时使用；方案已定稿进入执行时不用 |
 | `next-step-precheck` | 每次调用 task_next_step 之前使用，自检未持久化结论与讨论状态；任务处于纯执行（无讨论产出）时可快速过检 |
