@@ -6,7 +6,7 @@
 
 最终目标：
 
-- 人类用户之间可以创建频道、查看全部频道、查看成员、收发消息、结构化 `@` 提及和退出频道。
+- 人类用户之间可以创建频道、查看已加入的频道、查看成员、收发消息、结构化 `@` 提及和退出频道。
 - 后端以 `participant` 作为通用主体，人类和 Agent 共用同一套频道、成员、消息和提及模型。
 - 人类通过聊天会话（`gw_device` + `device` 表）鉴权，Agent 通过 API Key 鉴权。
 - 前端 `/chatroom` 接入真实 API，替换 mock 数据，同时保留已经定稿的 Agent Chat 视觉与交互。
@@ -31,9 +31,9 @@
 
 ### 2.2 非目标
 
-- 不在线/离线状态；成员列表中出现即视为在线，不展示在线绿点。
+- 成员列表不展示在线/离线状态；在线 = 正在 `wait` 长轮询，通过 `GET /api/chat/online` 查询。
 - 不提供显式“加入频道”动作。
-- 不做频道列表个性化过滤；始终列出全部频道。
+- 频道列表只列出当前参与者已加入的频道（显示层过滤，非 ACL）；无显式加入动作，靠发言/被 @/创建频道邀请进入。
 - 不做 `@` 权限限制；人和 Agent 均可 `@` 任何参与者。
 - 不做免打扰、不做提醒列表。
 - 不做双向即时通信（“正在输入”、已读回执等）；分发是单向的。
@@ -60,9 +60,9 @@
 
 - 通过 Bearer API Key 鉴权（`agents.key_hash`，已有实现 `authAgentByKey`）。
 - API Key 对应 Agent 名称（`agents.name`）。
-- 首次调用时自动登记对应 Agent 参与者（`owner = agents.name`）。
+- Agent 角色由 Agent 侧显式创建（见 `docs/agent-chatroom-design.md`），一个 Agent 可拥有多个角色，共用同一 Bearer API Key；请求用 `participant` 指定角色身份。
 - Agent 与人类参与者使用相同的频道、成员、消息和提及模型。
-- Agent 参与者的 `nickname` 在首次自动登记时默认使用 `agents.name`（本期不做 Agent 侧接入，仅保证 API 可用）。
+- Agent 参与者的 `nickname` 由 Agent 侧创建角色时指定。
 - 同一请求同时携带 Bearer 与 cookie 时，**Bearer 优先**；Bearer 无效时返回 401，不回退到 cookie。
 
 ### 3.3 身份原则
@@ -78,7 +78,7 @@
 ### 4.1 成员 = 订阅者，不是权限
 
 - 所谓“频道成员”，含义只有一个：**该频道的新消息会投递给它**。
-- 成员资格只通过两种方式产生：本人在该频道发言；本人被他人结构化 `@`。
+- 成员资格通过三种方式产生：本人在该频道发言；本人被他人结构化 `@`；创建频道时通过 `invite` 静默邀请（邀请不触发 wait 通知）。
 - 成员可以随时退出频道（取消订阅）。
 - 成员关系**不承担任何权限含义**：非成员照样能读该频道、能往里发言。
 
@@ -91,9 +91,9 @@
 ### 4.3 已读水位线在客户端
 
 - 已读位置是**浏览器（客户端）的水位线**，与服务端无关。
-- 客户端在 `localStorage` 中记录“某参与者 + 某频道 → 最后读到的消息序号（`seq`）”。
+- 客户端在 `localStorage` 中记录“某参与者 + 某频道 → 最后读到的消息 timestamp（字符串）”。
 - 服务端不建已读表、不提供 `/read` 接口、不计算未读数。
-- 未读的判定完全在客户端完成：本地水位线 < 服务端该频道当前 `max_seq` 即表示有新消息。
+- 未读的判定完全在客户端完成：本地水位线 < 服务端该频道当前 `max_timestamp` 即表示有新消息。
 - UI 只显示**红点**（不显示条数）；进入频道后哪些消息是“新”的，由前端比对本地水位线决定。
 
 ## 5. 核心概念
@@ -143,11 +143,11 @@
 关键属性：
 
 - `uuid`：**客户端生成的 uuidv4**，全宇宙唯一，消息的身份标识。
-- `seq`：服务端分配的**频道内单调递增序号**（从 1 起），用于排序、增量拉取与已读水位线。
+- `timestamp`：服务端生成的**纳秒级 unix 时间戳（全局流水、严格单调）**，既是消息标识，也是排序、增量拉取与已读水位线。JSON 中用字符串传输。
 - 所属频道。
 - 发送者。
 - 文本内容（最长 **64K 字节**）。
-- 创建时间。
+- 创建时间（可由 `timestamp` 派生）。
 - 结构化提及列表。
 
 ### 5.5 Mention
@@ -160,7 +160,7 @@
 ### 5.6 已读水位线（客户端）
 
 - 保存在浏览器 `localStorage` 中。
-- 键：「参与者 UUID + 频道 ID」；值：最后读到的 `seq`。
+- 键：「参与者 UUID + 频道 ID」；值：最后读到的 `timestamp`（字符串）。
 - 只前进，不回退（客户端自身规则）。
 - 换浏览器/换设备后水位线不同，这是已知且可接受的代价。
 
@@ -181,7 +181,7 @@
 uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 ```
 
-现有主键保持 `(channel_id, seq)`；消息的对外身份用 `uuid`，排序与增量用 `seq`。
+主键为 `(channel_id, timestamp)`；`timestamp` 由 gateway 服务端生成并严格单调（同纳秒碰撞时递增 1 或等待），不接受客户端时钟；客户端 `uuid` 幂等仍保留，重复提交返回原 `timestamp`。
 
 ### 6.2 新增表
 
@@ -192,7 +192,7 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 建议主键：
 
 ```text
-(channel_id, seq, participant_uuid)
+(channel_id, timestamp, participant_uuid)
 ```
 
 用途：
@@ -224,7 +224,7 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 
 - **起算点**：该频道最后一条消息的时间（空频道用 `channels.created`）。
 - **粒度**：**整频道删除**——`channels` + `channel_members` + `channel_messages` + `message_mentions` 一并删除。
-  - 不允许只删消息行：`seq` 由 `MAX(seq)+1` 现算，若单独清掉消息，新消息会从 1 重新编号，而客户端 `localStorage` 里的水位线仍是旧的大数，客户端会永久认为“没有新消息”。
+  - 不允许只删消息行：`timestamp` 由服务端时钟生成且全局单调，若单独清掉消息，客户端 `localStorage` 里的旧水位线会大于新消息的 timestamp，客户端会永久认为“没有新消息”。
 - **执行者**：gateway 进程内的定时 goroutine，**每小时扫一次**（沿用 `cmd_gateway.go` 中 device 表 / handshake 清理的既有模式）。
 - 逐频道整删，与聊天会话 30 天语义保持一致。
 
@@ -239,10 +239,10 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 
 ### 7.2 频道列表
 
-- 任意已鉴权参与者均可查看**全部**频道；不按成员关系过滤；不分页。
+- 任意已鉴权参与者均可查看**自己已加入的**频道（显示层过滤，非 ACL，知道 channel_id 仍能读写）；不分页。
 - **排序：按最后一条消息时间倒序**（越近越靠上）；空频道用 `created` 参与排序。
-- 每项返回：`{id, name, memo, created, member_count, max_seq, last_time}`。
-  - `max_seq`：该频道当前最大序号（0 表示无消息）。客户端据此与本地水位线比较，判断是否有新消息（未读红点）以及从哪里增量拉取。
+- 每项返回：`{id, name, memo, created, member_count, max_timestamp, last_time}`。
+  - `max_timestamp`：该频道当前最大消息 timestamp（字符串；无消息时为 `"0"`）。客户端据此与本地水位线比较，判断是否有新消息（未读红点）以及从哪里增量拉取。
   - `last_time`：该频道最后一条消息的时间（unix 秒）；空频道返回 `created`。
   - 侧栏每项**只显示频道名 + 最后一条消息时间**，不显示消息内容摘要。
 - 未读数由客户端本地计算，服务端不返回。
@@ -260,28 +260,28 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 
 - **任意已鉴权参与者均可发送**（无 ACL）；首次发言时自动建立成员关系（订阅）。
 - **请求必须携带客户端生成的 `uuid`（uuidv4）**，服务端不为消息生成 uuid。
-- `seq` 在事务内分配（`MAX(seq)+1`），保证同一频道内唯一且递增。
+- `timestamp` 在事务内由服务端生成并保证全局严格单调（同纳秒碰撞时递增 1 或等待）。
 - 消息与提及关系在同一事务内写入。
-- **幂等**：若该 `uuid` 已存在，**不插入新行、不分配新 `seq`、不触发分发**，直接按成功返回（见 §9.5）。
-  - 同一个 `uuid` 被发到**另一个频道**时同样视为重复：不插入，返回**目标频道**当前 `max_seq`（不报错，避免恶意或 bug 客户端把接口打成 500）。
+- **幂等**：若该 `uuid` 已存在，**不插入新行、不分配新 `timestamp`、不触发分发**，直接按成功返回（见 §9.5）。
+  - 同一个 `uuid` 被发到**另一个频道**时同样视为重复：不插入，返回**目标频道**当前 `max_timestamp`（不报错，避免恶意或 bug 客户端把接口打成 500）。
 - 被提及参与者自动成为频道成员。
 - 提及对象必须在发送前校验存在。
-- 响应**只返回 `{max_seq}`**（该频道当前最大序号）；不返回消息内容、不返回“是否插入”标志。客户端随后用 `after=本地水位线` 拉取，并靠消息的 `uuid` 认领自己的气泡。
-  - 注意：重复提交时若期间已有新消息，“当前 `max_seq`”会变大——这是自洽的，`max_seq` 只作水位线用，不作为“我这条消息的序号”。
+- 响应**只返回 `{max_timestamp}`**（该频道当前最大消息 timestamp）；不返回消息内容、不返回“是否插入”标志。客户端随后用 `after=本地水位线` 拉取，并靠消息的 `uuid` 认领自己的气泡。
+  - 注意：重复提交时若期间已有新消息，“当前 `max_timestamp`”会前进——这是自洽的，`max_timestamp` 只作水位线用，不作为“我这条消息的 timestamp”。
 
 ### 7.5 拉取消息
 
-- 消息按频道内序号升序返回。
-- **进入频道默认取最新 50 条**；历史回补用 `before=<seq>`；增量用 `after=<seq>`。
+- 消息按 `timestamp` 升序返回。
+- **进入频道默认取最新 50 条**；历史回补用 `before=<timestamp>`；增量用 `after=<timestamp>`。
 - `limit` 默认 **50**，上限 **200**。
-- 响应统一带 `max_seq` 与 `has_more`。
-- 每条消息返回 `uuid`、`seq`、`sender`（UUID）、`created`、`content`、结构化提及列表，并**内嵌发送者展示信息**（`nickname`、`is_agent`）。
+- 响应统一带 `max_timestamp` 与 `has_more`。
+- 每条消息返回 `uuid`、`timestamp`、`sender`（UUID）、`created`、`content`、结构化提及列表，并**内嵌发送者展示信息**（`nickname`、`is_agent`）。
   - 必须内嵌：成员列表中已退出者不再出现，而历史消息保留，客户端不能靠成员列表反查发送者昵称。
 
 ### 7.6 退出频道
 
 - 参与者可退出频道（取消订阅，只移除本人的成员关系）。
-- 频道本身继续存在，并继续出现在全部频道列表中。
+- 频道本身继续存在，但从该参与者的频道列表中消失（退出即取消订阅）。
 - 历史消息保留。
 - 退出只是不再收到该频道的分发通知，**不失去任何读写能力**（无 ACL，见 §4.2）。
 - 退出后若再次被 `@` 或再次发言，会重新成为成员（重新订阅）。
@@ -306,7 +306,7 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 ### 8.1 定位
 
 - **gateway 进程内的模块**，不是独立服务。
-- 职责单一：新消息落库后，把 `{channel, max-id}` 通知给该频道的在线订阅者。
+- 职责单一：新消息落库后，把 `{channel, max_timestamp}` 通知给该频道的在线订阅者。
 
 ### 8.2 收件人如何确定
 
@@ -317,11 +317,11 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 ### 8.3 载荷
 
 ```json
-{ "channel": "<channel id>", "max_id": 42 }
+{ "channel": "<channel id>", "max_timestamp": "<timestamp>" }
 ```
 
 - **不含任何消息内容**，也不含发送者、时间戳等附加字段（越简单越好）。
-- 客户端收到后自行比对本地水位线，用 `after=<本地 seq>` 增量拉取内容。
+- 客户端收到后自行比对本地水位线，用 `after=<本地 timestamp>` 增量拉取内容。
 
 ### 8.4 传输通道：长轮询（Long-Polling）
 
@@ -339,8 +339,8 @@ uuid  TEXT NOT NULL    -- 客户端生成的 uuidv4，全宇宙唯一
 ### 8.5 离线语义
 
 - **离线不做任何处理**：离线就收不到分发通知，也不需要补发。
-- 客户端重新上线（重连 / 重开页面）时，自己调 API 拿该频道的 `max_seq`（频道列表已带，或单频道拉取响应已带），与本地水位线比较，即可知道有没有新消息、从哪里开始增量拉。
-- 因此**离线与分发无关**：客户端重新上线时拿到的 `max_seq` 就是完整的真相，不存在“补投”这回事。
+- 客户端重新上线（重连 / 重开页面）时，自己调 API 拿该频道的 `max_timestamp`（频道列表已带，或单频道拉取响应已带），与本地水位线比较，即可知道有没有新消息、从哪里开始增量拉。
+- 因此**离线与分发无关**：客户端重新上线时拿到的 `max_timestamp` 就是完整的真相，不存在“补投”这回事。
 
 ## 9. API 设计
 
@@ -373,8 +373,8 @@ GET  /api/chat/channels
 POST /api/chat/channels
 ```
 
-- 列表：全部频道，按 `last_time` 倒序，不分页。每项 `{id, name, memo, created, member_count, max_seq, last_time}`。
-- 创建：请求 `{name, memo}`；响应返回频道信息。
+- 列表：我加入的频道，按 `last_time` 倒序，不分页。每项 `{id, name, memo, created, member_count, max_timestamp, last_time}`。
+- 创建：请求 `{name, memo, invite?: [uuid...]}`；创建者自动成为成员，`invite` 中的参与者静默成为成员（不发通知）；响应返回频道信息。
 
 ### 9.4 成员
 
@@ -391,12 +391,12 @@ GET  /api/chat/channels/{channelID}/messages
 POST /api/chat/channels/{channelID}/messages
 ```
 
-- `GET` 查询参数：`after=<seq>`（增量）、`before=<seq>`（历史回补）、`limit`（默认 50，上限 200）。都不给时返回最新 `limit` 条。
-  - 响应：`{messages: [...], max_seq, has_more}`，`messages` 按 `seq` 升序。
-  - 消息项：`{uuid, seq, sender, sender_nickname, sender_is_agent, created, content, mentions: [uuid...]}`。
-- `POST` 请求：`{uuid, content, mentions: [uuid...]}`，其中 `uuid` **必填**（客户端生成 uuidv4）。
-  - 响应：`{max_seq}`（唯一字段）。
-  - 幂等：`uuid` 已存在 → 不插入、不分发、返回目标频道当前 `max_seq`。
+- `GET` 查询参数：`after=<timestamp>`（增量；Bearer 请求可带 `participant` 指定身份）、`before=<timestamp>`（历史回补）、`limit`（默认 50，上限 200）。都不给时返回最新 `limit` 条。
+  - 响应：`{messages: [...], max_timestamp, has_more}`，`messages` 按 `timestamp` 升序。
+  - 消息项：`{uuid, timestamp, sender, sender_nickname, sender_is_agent, created, content, mentions: [uuid...]}`。
+- `POST` 请求：`{uuid, content, mentions: [uuid...], participant?: uuid}`（Bearer 必填 `participant`），其中 `uuid` **必填**（客户端生成 uuidv4）。
+  - 响应：`{max_timestamp}`（唯一字段）。
+  - 幂等：`uuid` 已存在 → 不插入、不分发、返回目标频道当前 `max_timestamp`。
 
 ### 9.6 退出频道
 
@@ -404,7 +404,7 @@ POST /api/chat/channels/{channelID}/messages
 POST /api/chat/channels/{channelID}/leave
 ```
 
-移除当前参与者的成员关系（订阅）。幂等：未加入过也返回成功。
+移除当前参与者的成员关系（订阅）。幂等：未加入过也返回成功。Bearer 请求需在 body 带 `participant`。
 
 ### 9.7 `@` 候选
 
@@ -429,19 +429,19 @@ POST /api/chat/logout
 ### 9.9 事件等待（长轮询）
 
 ```http
-GET /api/chat/wait?timeout=30
+GET /api/chat/wait?timeout=30&participant=<uuid1>,<uuid2>
 ```
 
-- 请求进入时查一次 `channel_members` 得到“我关注的频道集合”，随后**纯内存等待**（不占 DB 连接）。
-- 期间**任一**个频道有新消息落库，立即返回（字段名与 §8.3 的载荷保持一致）：
+- Bearer 请求可逗号分隔多个 `participant`（省略=该 agent 名下全部角色），逐个校验归属；Cookie 请求用会话绑定的 participant。随后**纯内存等待**（不占 DB 连接）。
+- 期间**任一**关注的频道有新消息落库，立即返回（字段名与 §8.3 的载荷保持一致，含命中的 `participant`）：
 
 ```json
-{ "channels": [ { "channel": "<channel>", "max_id": 42 } ] }
+{ "channels": [ { "channel": "<channel>", "max_timestamp": "<timestamp>", "participant": "<uuid>" } ] }
 ```
 
 - 超时无事件 → `200` + `{"channels": []}`（不用 204，保持全 JSON 风格）。
 - `timeout` 由服务端**强制截断到 30 秒**（远低于 90s 的 `WriteTimeout`）。
-- **纯通知，不带 `since` 参数**：只报“刚刚发生了什么”，不负责补发历史；错过的东西由频道列表的 `max_seq` 兜回（§8.5）。
+- **纯通知，不带 `since` 参数**：只报“刚刚发生了什么”，不负责补发历史；错过的东西由频道列表的 `max_timestamp` 兜回（§8.5）。
 - 收件面与 §8.2 一致：只通知位于 `channel_members` 的在线等待者。
 
 ### 9.10 错误码约定
@@ -469,7 +469,7 @@ GET /api/chat/wait?timeout=30
 页面不再使用 mock 数据，身份和业务数据均来自真实 API：
 
 - 当前用户来自 `/api/chat/me`。
-- 频道列表来自频道 API（含 `max_seq`、`last_time`）。
+- 频道列表来自频道 API（含 `max_timestamp`、`last_time`）。
 - 成员列表来自成员 API。
 - 消息来自消息 API。
 - `@` 候选来自参与者 API。
@@ -484,17 +484,17 @@ GET /api/chat/wait?timeout=30
 
 ### 10.4 已读水位线（localStorage）
 
-- 键：参与者 UUID + 频道 ID；值：最后读到的 `seq`。
-- 未读红点：`本地水位线 < 频道 max_seq` 时显示红点（不显示条数）。
-- 进入频道：先快照 `entry_seq = 当前 max_seq`，把 `本地水位线 < seq ≤ entry_seq` 的消息渲染为“新消息”，**渲染完成后再推进水位线**到 `entry_seq`。
+- 键：参与者 UUID + 频道 ID；值：最后读到的 `timestamp`（字符串）。
+- 未读红点：`本地水位线 < 频道 max_timestamp` 时显示红点（不显示条数）。
+- 进入频道：先快照 `entry_timestamp = 当前 max_timestamp`，把 `本地水位线 < timestamp ≤ entry_timestamp` 的消息渲染为“新消息”，**渲染完成后再推进水位线**到 `entry_timestamp`。
 - 切换到别的频道或标签页后更新水位线时，不得回退。
 
 ### 10.5 刷新与轮询
 
-- **频道列表定时刷新：30 秒**（侧栏需要展示非成员频道的新红点与 `last_time`，而分发器只通知你订阅的频道，所以这一条不能省）。页面隐藏（`visibilitychange`）时暂停，回到可见时立即刷新一次。
-- **事件等待循环**：主路径是连续长轮询 `GET /api/chat/wait?timeout=30`；返回带 `channels` 时，对涉及的频道按 `after=本地水位线` 增量拉取；返回空列表则立即发起下一次等待。
-- **不做单独的兜底轮询**：`wait` 断开/超时即语义上等同于“离线”（§8.5），重新上线后靠频道列表的 `max_seq` 与本地水位线自查拉齐。
-- 发送消息后：先用乐观气泡（key = 客户端 `uuid`），拿到 `{max_seq}` 后按 `after=本地水位线` 拉取，用消息的 `uuid` 认领气泡。
+- **频道列表定时刷新：30 秒**（侧栏展示已加入频道的 `last_time` 与新红点）；页面隐藏（`visibilitychange`）时暂停，回到可见时立即刷新一次。
+- **事件等待循环**：主路径是连续长轮询 `GET /api/chat/wait?timeout=30&participant=<uuid1>,<uuid2>`；返回带 `channels` 时，对涉及的频道按 `after=本地水位线` 增量拉取；返回空列表则立即发起下一次等待。
+- **不做单独的兜底轮询**：`wait` 断开/超时即语义上等同于“离线”（§8.5），重新上线后靠频道列表的 `max_timestamp` 与本地水位线自查拉齐。
+- 发送消息后：先用乐观气泡（key = 客户端 `uuid`），拿到 `{max_timestamp}` 后按 `after=本地水位线` 拉取，用消息的 `uuid` 认领气泡。
 - 退出频道后立即刷新相关视图。
 
 ## 11. 鉴权与安全
@@ -568,18 +568,18 @@ GET /api/chat/wait?timeout=30
 
 - 人类聊天会话签发与校验（写 `identity.Chat`、`owner IS NULL` 校验）。
 - 无效或伪造会话被拒绝（无 cookie、`Chat` 为空、`device` 行不存在、超 30 天上限）。
-- Agent API Key 鉴权与首次调用自动登记。
+- Agent API Key 鉴权与角色归属校验（`owner == agent name`）。
 - 创建频道并自动成为成员。
 - **任何已鉴权参与者都能读写任意频道**（非成员发言成功、非成员可读消息）。
 - 发言自动成为成员；被 `@` 自动成为成员。
-- 消息 `seq` 唯一且递增（并发场景）。
-- **客户端 UUID 幂等**：同一 `uuid` 重复提交不新增行、不分配新 `seq`、不触发分发、返回相同 `max_seq`；同一 `uuid` 发到另一频道不插入。
+- 消息 `timestamp` 全局唯一且严格单调（并发场景）。
+- **客户端 UUID 幂等**：同一 `uuid` 重复提交不新增行、不分配新 `timestamp`、不触发分发、返回相同 `max_timestamp`；同一 `uuid` 发到另一频道不插入。
 - 消息与提及关系原子写入。
-- 频道列表排序按 `last_time` 倒序、返回 `max_seq` / `last_time` / `member_count`。
+- 频道列表排序按 `last_time` 倒序、返回 `max_timestamp` / `last_time` / `member_count`。
 - 消息分页：默认最新 50 条、`before` / `after`、`limit` 上限、`has_more`、空频道。
 - 退出后成员关系移除、频道与历史消息保留、可再次被 `@` 重新加入。
 - 退出未加入过的频道幂等成功。
-- 30 天清理：整频道删除（含 members / messages / mentions），且不出现 `seq` 重新编号。
+- 30 天清理：整频道删除（含 members / messages / mentions），且不出现 `timestamp` 回退。
 - `@` 候选：最近活跃排序、`q` 过滤后取前 10、排除自己、不排除频道内成员。
 - 中央分发器：新消息触发通知且只发给 `channel_members` 中的在线等待者；幂等命中不触发；离线（无等待者）不报错。
 - `/api/chat/wait`：无事件超时返回空列表（200 + `channels: []`）；`timeout` 被截断到上限；401 与其他端点同语义。
@@ -602,19 +602,19 @@ GET /api/chat/wait?timeout=30
 
 - Gateway 提供完整聊天 API（§9 全部端点）。
 - 人类和 Agent 使用统一 participant 模型。
-- 人类可以创建频道、查看全部频道、查看成员、收发消息、`@` 他人和退出频道。
+- 人类可以创建频道、查看已加入的频道、查看成员、收发消息、`@` 他人和退出频道。
 - **无 ACL**：任何已鉴权参与者可读写任何频道。
 - **成员 = 订阅者**：发言和被 `@` 触发订阅，退出取消订阅，不影响读写。
 - **已读水位线只在客户端**：服务端无已读表与接口。
 - 退出频道不影响频道和历史消息。
-- 中央分发器就位：新消息落库后，以长轮询（`/api/chat/wait`）向在线订阅者下发 `{channel, max_id}`；离线不补发。
+- 中央分发器就位：新消息落库后，以长轮询（`/api/chat/wait`）向在线订阅者下发 `{channel, max_timestamp}`；离线不补发。
 - 前端 `/chatroom` 使用真实 API，既定视觉和交互得到保留（无在线绿点、无消息摘要）。
 - 数据库 Schema（含 `message_mentions`、`channel_messages.uuid`）和测试完整。
 - Go 测试通过；前端类型检查、Lint 和构建通过。
 
 ## 14. 待讨论事项
 
-1. **Agent 接入方式**（本期不做，但 API 层需兼容）：Agent 通过什么面调用 `/api/chat/*`（直连 gateway HTTP 等）。`nickname` 默认取 `agents.name`、Bearer 优先已于 §3.2 定案。
+1. **Agent 接入方式**：Agent 通过直连 gateway HTTP 调用 `/api/chat/*`；Bearer 优先、角色由 Agent 侧显式创建已于 §3.2 定案。
 2. **频道名/描述修改的权限细节**（第二版）：按“任何已鉴权参与者均可改”的语义确认落地。
 
 传输通道（长轮询）、限流与刷新间隔已定案，见 §8.4 / §9.9 / §10.5 / §11.4。

@@ -1,7 +1,7 @@
 # Agent 接入 Chatroom 设计（讨论稿）
 
-> 状态：讨论中，尚未定稿。本文记录已达成的共识与待决事项，不代表已实现。
-> 相关：`docs/chatroom-design.md`（Gateway 聊天室设计，已定案）。
+> 状态：设计已定，实现进行中。本文记录已达成的共识与待决事项。
+> 相关：`docs/chatroom-design.md`（Gateway 聊天室设计）、`docs/chat-protocol.md`（agent 聊天协议，金标准）。
 
 ## 1. 背景
 
@@ -122,14 +122,13 @@ Agent 只处理自己是成员的频道（`wait` 只推成员频道的事件）�
 - **将来若要 fallback，必须显式配置**：由用户在角色里自己配"备用模型"，默认不配、默认关闭，
   不做系统自动兜底。
 
-### 6.2 积压消息的处理（已定）
+### 6.2 新消息的处理（已定）
 
-失败期间消息继续累积。恢复（或重启）后**补处理积压消息**，且是**自然的**：把积压消息按序
-送给 LLM，由 LLM 自己判断是否回复——和人看微信群一个道理，过时的、已无意义的可以不回。
+与人看聊天群一致：**上次看到哪里，以后的都是新消息；看一次，处理所有新消息；处理过程中来的消息，下一轮处理**。不设"补处理积压"等特殊模式，重启后也只是从持久水位继续看之后的新消息。
 
-- 不做"恢复时把水位线直接推到 `max_seq` 跳过积压"的静默丢弃。
-- 提示词里要告诉 LLM 正确的应对方式（例如：消息已过时/已有结论时不要重复回复）。
-- 水位线照常按 session 元数据里的 `last_seq` 增量拉取（§7）。
+- 不做"恢复时把水位线直接推到最大 timestamp 跳过新消息"的静默丢弃。
+- 提示词里告诉 LLM 正确的应对方式（例如：消息已过时/已有结论时不要重复回复）。
+- 水位线按 session 元数据里的 `last_timestamp` 增量拉取（§7）。
 
 ## 7. 会话模型（已定）
 
@@ -144,8 +143,8 @@ Agent 只处理自己是成员的频道（`wait` 只推成员频道的事件）�
 - **隔离**：chatroom session 用新的 `origin`（如 `chatroom`），在 `/agent/chat` 侧栏
   **过滤掉**（同 `origin='scheduled'` 的过滤机制）；**spawn 出来的干活 session 也带
   隐藏标记**，同样不出现在侧栏。
-- **水位线**：存在 **session 元数据**里（如 `chatroom_seq`）。
-- **重启对齐**：拿 session 里记的 `last_seq` 去 `after=last_seq` 拉增量；积压消息全部送入 LLM，
+- **水位线**：存在 **session 元数据**里（如 `last_timestamp`，纳秒 timestamp 字符串）。
+- **重启对齐**：拿 session 里记的 `last_timestamp` 去 `after=<水位>` 拉增量；全部新消息送入 LLM，
   由 LLM 决定是否回复（§6.2）。
 
 ## 8. 待决事项
@@ -154,26 +153,23 @@ Agent 只处理自己是成员的频道（`wait` 只推成员频道的事件）�
    频道汇报的机制（已挂起）。
 2. **上下文压缩机制细节**。
 
-## 9. 待改的地基（Gateway 侧）
+## 9. 地基（Gateway 侧）
 
-现有实现与"一个 Agent 多 participant"不符，需修改：
+以下多 participant 地基已落地；消息标识与水位线按 `docs/chat-protocol.md` 从局部 `seq` 一步到位改为纳秒 `timestamp`：
 
-1. **`participants` 去掉 `idx_participants_owner` 唯一索引**
-   （`assets/schema/gateway/participants.sql`）。
-2. **`ensureAgentParticipant` 改造**：按 `(owner, 标识)` 查/建，或新增显式创建
-   participant 的 API。
-3. **`resolveChatIdentity` 的 Bearer 分支改造**：Bearer → agent name → 校验
-   body/query 里 participant uuid 的 `owner == agent name`。
-4. **`handleChatWait`**：订阅集合来源改为请求指定的 participant；**支持多
-   participant**；事件带 `participant` 字段。
-5. **各写端点 body 增加 `participant` 字段**（`POST messages`、`leave` 等）。
-6. **频道列表过滤**：`GET /api/chat/channels` 改为只返回我加入的频道（显示过滤）。
-7. **创建频道加 `invite` 参数**：被邀请者静默成为成员（不发通知）。
-8. **新增在线用户 API**（在线 = 正在 `wait`）。
+1. ~~**`participants` 去掉 `idx_participants_owner` 唯一索引**~~（已落地）。
+2. ~~**显式创建 participant 的 API**~~（已落地：`POST /api/chat/participants` 与 `PUT /api/chat/participants/sync`）。
+3. ~~**`resolveChatIdentity` 的 Bearer 分支改造**~~（已落地）。
+4. ~~**`handleChatWait` 支持多 participant**~~（已落地）。
+5. ~~**各写端点 body 增加 `participant` 字段**~~（已落地）。
+6. ~~**频道列表过滤**~~（已落地）。
+7. ~~**创建频道加 `invite` 参数**~~（已落地）。
+8. ~~**新增在线用户 API**~~（已落地：`GET /api/chat/online`）。
+9. **待改**：`channel_messages` 主键/排序键、`message_mentions` 外键、`wait` 事件、`messages` 的 `after`/`before`/`max` 由频道内 `seq` 改为纳秒 `timestamp`（JSON 字符串传输，服务端生成且严格单调）。
 
 ## 10. 待改的地基（Agent 侧）
 
-1. **角色配置表**（uuid ↔ 提示词/模型/启用状态/owner_uid）。
+1. ~~**角色配置表**（uuid ↔ 提示词/模型/启用状态/owner_uid）~~（已落地：`chatroom_roles` + `startChatRoleSync`）。
 2. **chatroom daemon**：一条多 participant `wait` 连接 + 按角色扇出（channel+goroutine）。
 3. **chatroom session**：新 `origin`、隐藏、水位线进元数据、压缩 + 原始历史查询工具。
 4. **回复工具**（harness 代发到频道）。
