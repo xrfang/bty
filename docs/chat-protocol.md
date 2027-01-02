@@ -21,6 +21,8 @@ gateway 的 `wait` 是短超时长轮询（当前 30s），通知层纯内存、
 
 message loop 收到事件后，按 `(recipient, room)` 找到或新建对应的 go channel 并投递；没有则新建 channel 并为它配一个 goroutine（下称 chat loop），再投递。一个 role 在多个 room，就是多个独立的 chat loop 实例。
 
+**职责边界（绝对不变量）**：拉增量（调 `messages?after=`）是 think loop 独占的动作。message loop / chat loop 只收 wait 通知、只更新 `lastMessage`（已通知到的最大 timestamp），**绝不调 messages API、绝不拉消息**。回查只是比较 `lastMessage > 已处理水位` 来决定是否起下一轮 think loop，比较本身不拉任何消息；真正拉取由下一轮 think loop 执行。
+
 ## chat loop
 
 每个 `(recipient, room)` 一个 chat loop 实例，持有该实例自己的 `llmActive atomic.Bool` 与 `lastMessage atomic.Int64`（水位线上限）。结构类似：
@@ -59,7 +61,7 @@ func startThinkLoop() {
 
 设计文档已经写了，我们这个聊天体系的 follow 是自动的：在一个 room 中发言（主动），或者被别人 @（被动）。邀请进频道不触发 `wait` 通知，成员身份静默生效，等频道里下一条消息到来时正常通知。
 
-unfollow 提供 API（已有 `POST /api/chat/channels/{channelID}/leave`），llm 可以调用它通知 gateway 退出某个 room。
+unfollow 提供 API（已有 `POST /api/chat/channels/{channelID}/leave`）。对 agent 而言，退出频道是 **llm 的主动行为**：除 `replyChat` 外，另为 llm 提供 `leaveChannel` 工具，在 think loop 内部调用。由于 llm 干活无并发——调 leave 的就是当前 chat loop 自己的 think loop goroutine——调用后本轮终结，chat loop 实例随之自然结束并清理注册，**无需动用 context 去杀 goroutine**。context 取消机制仍然保留，但那是 unhappy path 层面应对死锁等异常的加固手段，与 llm 主动退出无关。
 
 ## think loop
 
@@ -67,9 +69,13 @@ llm 处理消息的流程和设计要点：
 
 1. 需要有一个独立的 agent session 去保存发给 llm 的消息历史，这个 session 要有独立的提示词、独立的历史压缩策略等等，这个可以先设计一个粗的，后续逐步细化。
 2. 从持久水位（agent session 元数据）用 `after=<水位>` 从 gateway 拉取全部增量消息，一次唤醒看一遍、处理一遍；从 chatroom 过来的消息在 agent session 中作为"用户消息"输入，角色自己的回复作为 assistant 消息。处理完把水位推进到本批最后一条消息的 timestamp。这个拼接格式可以先粗后细。
-3. 提示词中需要告诉 llm：如果需要回复，调用 `replyChat` 工具；`replyChat` 将 llm 回复包装到 chatroom 的 Message 格式中发送到一个队列，队列执行流控（每角色冷却 10s、每频道 20 条/分、单次唤醒最多 1 条）确保 llm 发言不会过快；不需要回复就不调用工具。
-4. 调用 `replyChat` 后，**当前这一轮 LLM 调用终结**（不再继续 tool_calls 循环、不再发第二条回复），不是终止 chat loop；chat loop 仍按上文回查机制处理期间到达的新消息。
-5. 潜在的问题是如何防止死锁、timeout，这个可以单独列出来作为风险点讨论，但我希望是作为第二层级的，先跑通 happy path。
+   - **初始水位**：新建 (recipient, room) 实例时持久水位从 0 开始，首次唤醒会把频道全部历史一次性喂给 LLM。这是有意为之：与人翻群记录看一遍一致；历史过长的问题交给后续的 session 压缩机制解决，不在 happy path 范围。
+   - **触发语义**：@ 只是提醒，不是消息过滤器。只要角色在频道里，该频道所有消息都会触发；每轮唤醒都起 LLM，但必须是聚合的——一次唤醒把当时已到的全部新消息拼成一批送 LLM，而不是每条消息起一个 LLM loop。流控（见 replyChat）约束的是发言频率，不是触发频率。
+   - **发送门槛（关键不变量）**：角色未发出消息时，不得开始处理新消息。即：replyChat 把回复放入发送队列后，本轮 think loop 必须等待该消息**实际发出**（或发送失败落定）才算收尾；队列未清空之前，回查不得启动下一轮、水位不得越过回复发出点之后的新消息。不能出现"回复还在排队，却已经在处理更新的消息"的情况——否则下一轮拉增量会把自己的回复回捞成乱序的 user 消息。回捞到的自己消息按 sender 识别为 assistant 角色，按其 timestamp 插入历史对应位置。
+3. 提示词中需要告诉 llm：如果需要回复，调用 `replyChat` 工具；如果想退出频道，调用 `leaveChannel` 工具（见 unfollow 一节）。`replyChat` 将 llm 回复包装到 chatroom 的 Message 格式中发送到一个队列，队列执行流控（每角色冷却 10s、每频道 20 条/分、单次唤醒最多 1 条）确保 llm 发言不会过快；不需要回复就不调用工具。
+4. 调用 `replyChat` 后，**当前这一轮 LLM 调用终结**（不再继续 tool_calls 循环、不再发第二条回复），不是终止 chat loop；chat loop 仍按上文回查机制处理期间到达的新消息（受第 2 条发送门槛约束）。
+5. **独立调用路径**：chatroom 的 LLM 调用不复用 runChat。runChat 是人机 chat 入口，绑定流式推送、插嘴、unread、标题生成等交互副作用，chatroom 一概不需要。应独立实现一个后台调用路径（可复用 vendor client、history 管理等内部件），无流式、无插嘴、无 unread/title 染色；模型与归属取自 chatroom_roles（owner_uid + model_vendor/model）。
+6. 潜在的问题是如何防止死锁、timeout，这个可以单独列出来作为风险点讨论，但我希望是作为第二层级的，先跑通 happy path。
 
 ## 暂缓事项（不在 happy path 范围）
 
